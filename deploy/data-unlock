@@ -12,8 +12,13 @@ export PROTON_PASS_SESSION_DIR=$RUNTIME_DIRECTORY/pass
 PROTON_PASS_ENCRYPTION_KEY=$(head -c 32 /dev/urandom | base64)
 export PROTON_PASS_ENCRYPTION_KEY PROTON_PASS_KEY_PROVIDER=env
 export PROTON_PASS_AGENT_REASON="Finrod is starting and unlocks its encrypted chat data"
-PROTON_PASS_PERSONAL_ACCESS_TOKEN=$(cat "$CREDENTIALS_DIRECTORY/pass-token") pass-cli login >/dev/null ||
-  { echo "Proton Pass login with the agent token failed. Renew it and seal it again with data-encrypt." >&2; exit 1; }
+# At boot the network can come up after this service starts, so the login is retried for 2 minutes.
+for attempt in {1..12}; do
+  PROTON_PASS_PERSONAL_ACCESS_TOKEN=$(cat "$CREDENTIALS_DIRECTORY/pass-token") pass-cli login >/dev/null && break
+  (( attempt < 12 )) || { echo "Proton Pass login failed for 2 minutes. If the network is up, renew the agent token and seal it again with data-encrypt." >&2; exit 1; }
+  echo "Proton Pass login failed; trying again in 10 s." >&2
+  sleep 10
+done
 
 # The token sees only the item, shared to it alone, so the item is found through that share, not through the vault.
 share=$(pass-cli share list --output json | python3 -c 'import json, sys; print(next(s["id"] for s in json.load(sys.stdin)["shares"] if s["name"] == sys.argv[1]))' "$ITEM") ||

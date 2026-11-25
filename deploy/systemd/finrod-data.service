@@ -10,6 +10,8 @@ Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
 # starts gocryptfs, which forks into the background once the folder is mounted. The passphrase stays in the runtime
 # folder, in memory, for Finrod's memory file; systemd deletes the folder when this service stops.
 Type=forking
+# finrod-data-unlock retries the Proton Pass login for 2 minutes while the network comes up.
+TimeoutStartSec=180
 RuntimeDirectory=finrod
 RuntimeDirectoryMode=0700
 LoadCredentialEncrypted=pass-token:%h/.local/share/finrod/pass-token.cred
