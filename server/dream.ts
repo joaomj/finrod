@@ -118,6 +118,7 @@ export class Dreaming {
     if (!conversation) throw new Error(`The wiki update conversation ${running.conversation} is missing.`);
     // The same request ID finds the submission a run before a restart made.
     const settled = await (await conversation.submit({ type: "input", content: running.input, requestId: "dream" }, context)).wait(context);
+    await wiki.commit(commitMessage(state, running, settled.status === "done"));
     const { running: _, retryAt: __, ...kept } = state;
     // A failed run may have changed pages too, so it is listed as well.
     if (running.chatgptUpTo) kept.chatgptChanges = [...(state.chatgptChanges ?? []), running.conversation];
@@ -173,6 +174,17 @@ export class Dreaming {
     await writeFile(`${this.statePath}.tmp`, JSON.stringify(state), { mode: 0o600 });
     await rename(`${this.statePath}.tmp`, this.statePath);
   }
+}
+
+/** The commit subject of one run: its change ID, which the undo API takes, and what it read. */
+function commitMessage(state: DreamState, running: NonNullable<DreamState["running"]>, done: boolean): string {
+  const read = [
+    ...(running.cleanup ? ["cleanup"] : []),
+    ...(running.upTo > state.after ? [`messages #${state.after + 1}-#${running.upTo}`] : []),
+    ...(running.chatgptUpTo ? [`ChatGPT up to #c${running.chatgptUpTo}`] : []),
+    ...(running.legacy ? ["memories approved before the wiki"] : []),
+  ];
+  return `Update ${running.conversation}: ${read.join(", ") || "no new input"}${done ? "" : " (the run failed)"}`;
 }
 
 /** A page's letter in a recap: A to Z, then AA, AB, and on. */

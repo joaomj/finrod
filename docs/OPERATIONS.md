@@ -77,7 +77,7 @@ check which provider and model served Finrod then, and replace the token. Web re
 ```text
 ~/.local/opt/node/                   Node 22.19 or later, installed by hand
 ~/.local/bin/finrod-update           update script
-~/.config/systemd/user/              finrod.service, finrod-data.service, finrod-gateway.service, finrod-update.service, finrod-update.timer, finrod-backup.service, finrod-backup.timer
+~/.config/systemd/user/              finrod.service, finrod-data.service, finrod-gateway.service, finrod-update.service, finrod-update.timer, finrod-backup.service, finrod-backup.timer, finrod-backup-failed.service
 ~/.local/share/finrod/
   finrod.env                         Finrod settings, mode 0600
   gateway.env                        gateway settings, mode 0600
@@ -337,6 +337,26 @@ complete rollback. To undo only the import and keep everything since:
    systemctl --user start finrod.service
    ```
 
+## Wiki history
+
+The wiki folder, `data/profiles/default/wiki/`, is a Git repository with no
+remote, so its history stays in the encrypted folder and in its backups.
+Finrod commits each update, each undo, and, at start, what changed while it
+was stopped. Git must be installed.
+
+To read the history on the server:
+
+```sh
+cd ~/.local/share/finrod/data/profiles/default/wiki
+git log --stat          # every update, newest first
+git log -p core.md      # how one page changed
+```
+
+To correct a page by hand, stop Finrod, edit the page, and start Finrod; the
+edit becomes a commit. To take back an update, use its ID from the commit
+subject with `POST /api/wiki/changes/<id>/undo`, as in
+[Roll back](#roll-back); the undo is also a commit.
+
 ## Backup and restore
 
 The encrypted data folder, `data.crypt`, is the only state: chats, the wiki,
@@ -355,6 +375,11 @@ in it; releases, `deploy/stt/setup`, and Proton Pass bring them back.
 Only encrypted files leave the server; the passphrase is in Proton Pass. The
 bucket deletes each archive after 90 days.
 
+When a run fails, `finrod-backup-failed.service` (`deploy/backup-failed`)
+sends a message to Element with the time and the run's last log line. It
+waits up to 10 minutes for Finrod to answer, since Finrod may be the reason
+the backup failed.
+
 ### Set up
 
 1. Log in to gcloud as the user that runs Finrod: `gcloud auth login`.
@@ -369,7 +394,7 @@ bucket deletes each archive after 90 days.
    ```
 
 3. Add `FINROD_BACKUP_BUCKET=gs://<bucket>` to `finrod.env`.
-4. Copy `deploy/systemd/finrod-backup.*` to `~/.config/systemd/user/`, then
+4. Copy `deploy/systemd/finrod-backup*` to `~/.config/systemd/user/`, then
    run `systemctl --user daemon-reload` and
    `systemctl --user enable --now finrod-backup.timer`.
 5. Run `systemctl --user start finrod-backup.service`.

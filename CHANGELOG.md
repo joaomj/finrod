@@ -4,6 +4,11 @@ This file records user-facing changes.
 
 ## [Unreleased]
 
+### Added
+
+- The wiki keeps its history in Git, in the encrypted data folder and never on a remote. Each update and each undo is one commit, and an edit made by hand while Finrod was stopped is committed at the next start. Read it with `git log -p` in the wiki folder; see Operations. Git must be installed.
+- A failed daily backup sends a message to Element with the time and the reason. Copy `finrod-backup-failed.service` to the user units with the other backup units.
+
 ## [0.13.0] - 2026-11-28
 
 ### Added

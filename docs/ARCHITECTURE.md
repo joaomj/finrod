@@ -111,12 +111,20 @@ page but the core page with a one-line summary.
   recap did not, numbered by page (A1, A2, B1). `recap.json` keeps the facts
   the last recap covered. The entry is an answer that the gateway delivers
   and that the chat model sees, so when the user replies "remova A2", the
-  chat confirms and the next update reads the recap and the reply together
+  chat confirms, and the next update gets the latest recap with its input
   and changes the page.
+- **Notices.** `POST /api/notices` adds a `finrod.notice` entry to the
+  stream, which the gateway delivers like an answer. `deploy/backup-failed`
+  uses it when the daily backup fails. A repeated request ID adds nothing.
 - **Undo.** Each update records every page it touched, before and after, in
   `wiki-changes/<id>.json`. `POST /api/wiki/changes/<id>/undo` puts back each
   page that is still as the update left it; a page changed since keeps the
   newer version.
+- **History.** The `wiki/` folder is a Git repository with no remote. Each
+  update is one commit, `Update <id>: <what it read>`, with the ID the undo
+  takes; each undo is a commit `Undo update <id>`. At start, Finrod commits
+  what changed while it was stopped as `Changes made outside Finrod`. Git
+  runs without the server's Git settings.
 - **Old memories.** Versions before the wiki kept approved memories in
   `memories.enc`, encrypted with a scrypt key of the passphrase in
   `FINROD_MEMORY_KEY_FILE`. The first update takes them in as a source, cited
@@ -150,7 +158,7 @@ Finrod's data directory (`FINROD_DATA_DIR`) holds one folder per profile
 ```text
 <data>/profiles/<profile>/
   finrod.sqlite        pi-durable log: conversations, entries, documents
-  wiki/                the user's notes: core.md, index.md, and the other pages
+  wiki/                the user's notes: core.md, index.md, the other pages, and their Git history in .git/
   wiki-changes/        what each wiki update changed, before and after, for undo
   search.sqlite        the search index of messages and pages; derived, safe to delete
   dream.json           how far the wiki has read the conversation and the import; the update in progress

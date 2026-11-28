@@ -135,10 +135,11 @@ test("a failed backup reaches the gateway as one answer, even when the alert run
   }
 });
 
-test("once the chat is quiet, the wiki model keeps what the user said with its source, the chat uses it, and undo takes it back", async () => {
+test("once the chat is quiet, the wiki model keeps what the user said with its source, the chat uses it, undo takes it back, and Git keeps each step", async () => {
   const dir = await newDataDir();
   const wiki = join(dir, "profiles", "default", "wiki");
-  const server = await startServer(dir, { hang: false, wikiIdleSeconds: 1, wikiModel: "openai/gpt-4o-mini" });
+  const history = async () => (await promisify(execFile)("git", ["-C", wiki, "log", "--format=%s"])).stdout.trim().split("\n");
+  let server = await startServer(dir, { hang: false, wikiIdleSeconds: 1, wikiModel: "openai/gpt-4o-mini" });
   try {
     const id = ((await (await call(`${server.base}/api/stream`)).json()) as { id: number }).id;
     let n = 100;
@@ -172,9 +173,20 @@ test("once the chat is quiet, the wiki model keeps what the user said with its s
     for (const { change } of changes) restored += ((await (await undo(change)).json()) as { restored: number }).restored;
     assert.equal(restored, 2);
     assert.doesNotMatch((await ask("hello again")).at(-1)!.text, /knows/, "an undone fact leaves the prompt");
-    assert.deepEqual(await readdir(wiki), ["index.md"], "and its pages are gone");
+    assert.deepEqual((await readdir(wiki)).filter((name) => name !== ".git"), ["index.md"], "and its pages are gone");
     assert.deepEqual(await (await undo(changes[0]!.change)).json(), { restored: 0 }, "a second undo changes nothing");
     assert.equal((await undo(99_999)).status, 404);
+    const updates = changes.map(({ change }) => change);
+    assert.deepEqual(
+      (await history()).map((subject) => subject.replace(/:.*/, "")),
+      [...updates.map((change) => `Undo update ${change}`).reverse(), ...updates.map((change) => `Update ${change}`).reverse()],
+      "each update and each undo is one commit",
+    );
+
+    await server.kill();
+    await writeFile(join(wiki, "core.md"), "- likes black tea (source: #1)\n");
+    server = await startServer(dir, { hang: false });
+    assert.equal((await history())[0], "Changes made outside Finrod", "an edit made while Finrod was stopped is committed at start");
   } finally {
     await server.kill();
   }

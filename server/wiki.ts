@@ -1,5 +1,7 @@
-import { mkdir, readFile, rename, rm, rmdir, writeFile } from "node:fs/promises";
+import { execFile } from "node:child_process";
+import { access, mkdir, readFile, rename, rm, rmdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { promisify } from "node:util";
 import { Type } from "@earendil-works/pi-ai";
 import { defineExtension, defineTool } from "@earendil-works/pi-durable";
 
@@ -18,9 +20,13 @@ type PageState = { content: string; summary: string } | undefined;
 /** What one dreaming run did to the wiki: each page it touched, as it was before the run and as the run left it. */
 type ChangeRecord = Record<string, { before: PageState; after: PageState }>;
 
+/** Git runs without the server's user and system settings, so no hook, signing key, or identity there applies. */
+const GIT_ENV = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", GIT_AUTHOR_NAME: "Finrod", GIT_AUTHOR_EMAIL: "finrod@localhost", GIT_COMMITTER_NAME: "Finrod", GIT_COMMITTER_EMAIL: "finrod@localhost" };
+
 /**
  * The user's wiki: Markdown pages in `<profile>/wiki`, and `index.md`, which lists every page but the core page with
  * its one-line summary. Every change a dreaming run makes is recorded in `<profile>/wiki-changes`, so it can be undone.
+ * The folder is also a Git repository: each run and each undo is one commit, so `git log -p` shows how the notes changed.
  */
 export class Wiki {
   private writing: Promise<unknown> = Promise.resolve();
@@ -29,6 +35,19 @@ export class Wiki {
     readonly dir: string,
     private readonly changesDir: string,
   ) {}
+
+  /** Start the Git history if there is none, and commit what changed while Finrod was stopped, such as an edit by hand. */
+  async open(): Promise<void> {
+    await mkdir(this.dir, { recursive: true, mode: 0o700 });
+    const started = await access(join(this.dir, ".git")).then(() => true, () => false);
+    if (!started) await this.git("init", "-q", "-b", "main");
+    await this.commit(started ? "Changes made outside Finrod" : "Start the wiki's history");
+  }
+
+  /** Commit every page as it is now, unless nothing changed since the last commit. */
+  commit(message: string): Promise<void> {
+    return this.serialized(() => this.commitNow(message));
+  }
 
   async read(path: string): Promise<string | undefined> {
     try {
@@ -93,6 +112,7 @@ export class Wiki {
         await this.put(path, before);
         restored++;
       }
+      if (restored) await this.commitNow(`Undo update ${change}`);
       return restored;
     });
   }
@@ -137,6 +157,21 @@ export class Wiki {
     await mkdir(dirname(file), { recursive: true, mode: 0o700 });
     await writeFile(`${file}.tmp`, text, { mode: 0o600 });
     await rename(`${file}.tmp`, file);
+  }
+
+  private async commitNow(message: string) {
+    if (!(await this.git("status", "--porcelain"))) return;
+    await this.git("add", "-A");
+    await this.git("commit", "-q", "-m", message);
+  }
+
+  private async git(...args: string[]): Promise<string> {
+    try {
+      return (await promisify(execFile)("git", args, { cwd: this.dir, env: GIT_ENV })).stdout.trim();
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") throw new Error("Finrod keeps the wiki's history with Git, and git is not on PATH. Install git.", { cause: error });
+      throw new Error(`git ${args[0]} in ${this.dir} failed: ${String((error as { stderr?: string }).stderr ?? error).trim()}`, { cause: error });
+    }
   }
 
   /** Changes run one at a time, so a change record always matches the pages. */

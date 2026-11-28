@@ -264,6 +264,7 @@ export class Chat {
     // A wrong FINROD_MEMORY_KEY_FILE stops Finrod here, not at the first wiki update.
     await legacyMemories(dir, config.memoryPassphrase);
     const wiki = new Wiki(join(dir, "wiki"), join(dir, "wiki-changes"));
+    await wiki.open();
     const voice = await Voice.open(join(dir, "voice"), config.transcribeCommand);
     const registry = createRegistry();
     const { reading, editing } = wikiTools(wiki);
