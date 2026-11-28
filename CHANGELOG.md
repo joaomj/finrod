@@ -4,6 +4,10 @@ This file records user-facing changes.
 
 ## [Unreleased]
 
+### Added
+
+- A daily backup of the encrypted chats and wiki to Cloud Storage. Each run downloads the new copy and checks that it restores. Set `FINROD_BACKUP_BUCKET` and enable `finrod-backup.timer`; see Operations.
+
 ### Fixed
 
 - A correction to the weekly list, such as "remova A2", now changes the right fact when you send it hours or days after the list. Before, the wiki update that read the correction no longer had the list, so it could not tell which fact A2 was.

@@ -1,0 +1,9 @@
+[Unit]
+Description=Back up Finrod's encrypted data to Cloud Storage
+After=finrod-data.service network-online.target
+Requires=finrod-data.service
+
+[Service]
+Type=oneshot
+EnvironmentFile=%h/.local/share/finrod/finrod.env
+ExecStart=%h/.local/share/finrod/current/deploy/data-backup

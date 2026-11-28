@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# finrod-backup.service runs this once a day. It copies the encrypted data folder to Cloud Storage while Finrod is
+# stopped for a few seconds, so the SQLite files are consistent, then downloads the copy, mounts it read-only with the
+# passphrase of the running mount, and checks every database in it. Only encrypted files leave the server.
+set -euo pipefail
+
+ROOT=$HOME/.local/share/finrod
+BUCKET=${FINROD_BACKUP_BUCKET:?Set FINROD_BACKUP_BUCKET in finrod.env to the gs:// bucket for backups.}
+PASSPHRASE=/run/user/$(id -u)/finrod/passphrase
+
+mountpoint -q "$ROOT/data" && [[ -s $PASSPHRASE ]] ||
+  { echo "The data folder is not mounted; start finrod-data.service first." >&2; exit 1; }
+
+work=$(mktemp -d "$ROOT/.backup.XXXXXX")
+cleanup() {
+  mountpoint -q "$work/plain" 2>/dev/null && fusermount3 -u "$work/plain"
+  rm -rf "$work"
+}
+trap cleanup EXIT
+
+name=finrod-data-$(date -u +%Y%m%dT%H%M%SZ).tar.gz
+running=$(systemctl --user is-active finrod.service || true)
+[[ $running != active ]] || systemctl --user stop finrod.service
+tar -C "$ROOT" -czf "$work/$name" data.crypt || { [[ $running != active ]] || systemctl --user start finrod.service; exit 1; }
+[[ $running != active ]] || systemctl --user start finrod.service
+
+gcloud storage cp --no-clobber "$work/$name" "$BUCKET/daily/$name" --quiet
+gcloud storage cp "$BUCKET/daily/$name" "$work/check.tar.gz" --quiet
+cmp -s "$work/$name" "$work/check.tar.gz" || { echo "The downloaded copy of $name differs from the upload." >&2; exit 1; }
+
+mkdir "$work/restore" "$work/plain"
+tar -C "$work/restore" -xzf "$work/check.tar.gz"
+gocryptfs -q -ro -passfile "$PASSPHRASE" "$work/restore/data.crypt" "$work/plain"
+# immutable=1 reads the files as they are, since a read-only folder cannot hold SQLite's lock files.
+python3 - "$work/plain" <<'EOF'
+import pathlib, sqlite3, sys
+databases = sorted(pathlib.Path(sys.argv[1]).rglob("*.sqlite"))
+if not any(path.name == "finrod.sqlite" for path in databases):
+    sys.exit("The restored copy has no finrod.sqlite.")
+for path in databases:
+    result = sqlite3.connect(f"{path.as_uri()}?mode=ro&immutable=1", uri=True).execute("PRAGMA integrity_check").fetchall()
+    if result != [("ok",)]:
+        sys.exit(f"The restored {path.name} fails its integrity check: {result[:3]}")
+print(f"Restore check passed: {len(databases)} databases are intact.")
+EOF
+echo "Backed up $BUCKET/daily/$name ($(stat -c %s "$work/$name") bytes)."

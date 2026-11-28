@@ -42,6 +42,7 @@ is wrong. The error names the setting and how to fix it.
 | `FINROD_PORT` | No | `8787` | Port on `127.0.0.1` |
 | `FINROD_DATA_DIR` | No | `.finrod` | Data directory; the service sets it |
 | `FINROD_PROFILE` | No | `default` | Profile name: lowercase letters, digits, hyphens |
+| `FINROD_BACKUP_BUCKET` | For backups | None | Cloud Storage bucket, as `gs://name`, that `finrod-backup.timer` copies the encrypted data to; see [Backup and restore](#backup-and-restore) |
 | `CLAUDE_DIRECTSDK_COMMAND` | With `claude-directsdk` on the server | `claude` on `PATH` | Path of the Claude Code executable. The user services do not have `~/.local/bin` on `PATH` |
 | `DISABLE_AUTOUPDATER` | With `claude-directsdk` | None | `1` keeps Claude Code at the installed version; see [Claude subscription](#claude-subscription) |
 
@@ -76,7 +77,7 @@ check which provider and model served Finrod then, and replace the token. Web re
 ```text
 ~/.local/opt/node/                   Node 22.19 or later, installed by hand
 ~/.local/bin/finrod-update           update script
-~/.config/systemd/user/              finrod.service, finrod-data.service, finrod-gateway.service, finrod-update.service, finrod-update.timer
+~/.config/systemd/user/              finrod.service, finrod-data.service, finrod-gateway.service, finrod-update.service, finrod-update.timer, finrod-backup.service, finrod-backup.timer
 ~/.local/share/finrod/
   finrod.env                         Finrod settings, mode 0600
   gateway.env                        gateway settings, mode 0600
@@ -338,21 +339,69 @@ complete rollback. To undo only the import and keep everything since:
 
 ## Backup and restore
 
-The encrypted data folder is the only state. Back up `data.crypt` with
-Finrod stopped, so the SQLite file is consistent:
+The encrypted data folder, `data.crypt`, is the only state: chats, the wiki,
+and the ChatGPT import. Code, the voice model, and the settings files are not
+in it; releases, `deploy/stt/setup`, and Proton Pass bring them back.
 
-```sh
-systemctl --user stop finrod.service
-tar -C ~/.local/share/finrod -czf finrod-data-$(date +%F).tar.gz data.crypt
-systemctl --user start finrod.service
-```
+`finrod-backup.timer` copies the folder to Cloud Storage at 04:30 each day
+(`deploy/data-backup`):
 
-The data in the backup is encrypted; the passphrase is in Proton Pass. Backups
-made before v0.7.0 hold the chats in plain form: keep them private and out of
-Git.
+1. Stop Finrod for a few seconds, so the SQLite files are consistent, pack
+   `data.crypt`, and start Finrod again.
+2. Upload the archive to `$FINROD_BACKUP_BUCKET/daily/`.
+3. Download it again, compare it with the upload, mount it read-only with the
+   passphrase of the running mount, and check every SQLite database in it.
 
-To restore, stop the service, replace `data.crypt` with the backup's copy, and
-start the service. Restoring replaces every conversation on the server.
+Only encrypted files leave the server; the passphrase is in Proton Pass. The
+bucket deletes each archive after 90 days.
+
+### Set up
+
+1. Log in to gcloud as the user that runs Finrod: `gcloud auth login`.
+2. Create a bucket that blocks public access and deletes archives after 90
+   days:
+
+   ```sh
+   gcloud storage buckets create gs://<bucket> --project=<project> --location=southamerica-east1 \
+     --uniform-bucket-level-access --public-access-prevention
+   echo '{"rule":[{"action":{"type":"Delete"},"condition":{"age":90}}]}' > /tmp/lifecycle.json
+   gcloud storage buckets update gs://<bucket> --lifecycle-file=/tmp/lifecycle.json
+   ```
+
+3. Add `FINROD_BACKUP_BUCKET=gs://<bucket>` to `finrod.env`.
+4. Copy `deploy/systemd/finrod-backup.*` to `~/.config/systemd/user/`, then
+   run `systemctl --user daemon-reload` and
+   `systemctl --user enable --now finrod-backup.timer`.
+5. Run `systemctl --user start finrod-backup.service`.
+
+Success: `journalctl --user -u finrod-backup.service` ends with
+`Restore check passed` and `Backed up gs://...`.
+
+### Restore
+
+Restoring replaces every conversation on the server.
+
+1. List the archives and copy the one to restore:
+
+   ```sh
+   gcloud storage ls "$FINROD_BACKUP_BUCKET/daily/"
+   gcloud storage cp "$FINROD_BACKUP_BUCKET/daily/finrod-data-<time>.tar.gz" ~/
+   ```
+
+2. Stop Finrod and its mount, put the archive's `data.crypt` in place, and
+   start Finrod:
+
+   ```sh
+   systemctl --user stop finrod-data.service
+   mv ~/.local/share/finrod/data.crypt ~/.local/share/finrod/data.crypt.old
+   tar -C ~/.local/share/finrod -xzf ~/finrod-data-<time>.tar.gz
+   systemctl --user start finrod.service
+   ```
+
+3. When Finrod answers, delete `data.crypt.old` and the archive.
+
+Backups made by hand before v0.7.0 hold the chats in plain form: keep them
+private and out of Git.
 
 ## Matrix server
 
