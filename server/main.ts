@@ -1,7 +1,7 @@
 import type { ConversationView } from "@earendil-works/pi-durable";
 import { createHash, timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { Chat, liveOf, messagesOf } from "./chat.js";
+import { Chat, liveOf, messagesOf, NOTICE_KIND } from "./chat.js";
 import { loadConfig } from "./config.js";
 import { MAX_AUDIO_BYTES, VoiceError } from "./voice.js";
 
@@ -81,6 +81,15 @@ async function events(request: IncomingMessage, response: ServerResponse, id: nu
   });
 }
 
+/** The text and request ID of a message or notice; a repeated request ID is sent once. */
+function message(body: Record<string, unknown>): { text: string; requestId: string } {
+  const text = typeof body.text === "string" ? body.text.trim() : "";
+  const requestId = typeof body.requestId === "string" ? body.requestId : "";
+  if (!text || text.length > MAX_MESSAGE_CHARS) throw new HttpError(400, `Message must have 1 to ${MAX_MESSAGE_CHARS} characters.`);
+  if (!/^[A-Za-z0-9-]{8,64}$/.test(requestId)) throw new HttpError(400, "requestId must be 8-64 letters, digits, or hyphens.");
+  return { text, requestId };
+}
+
 async function api(request: IncomingMessage, response: ServerResponse, path: string) {
   requireGateway(request);
   if (path === "/api/gateway/answers" && request.method === "GET") return json(response, 200, await chat.gatewayAnswers());
@@ -96,6 +105,11 @@ async function api(request: IncomingMessage, response: ServerResponse, path: str
     const audio = await readBody(request, MAX_AUDIO_BYTES, "The recording is too large.");
     return json(response, 200, { text: await chat.voice.transcribe(extension, audio) });
   }
+  if (path === "/api/notices" && request.method === "POST") {
+    const { text, requestId } = message(await readJson(request));
+    await chat.threads.note(NOTICE_KIND, text, requestId);
+    return json(response, 202, {});
+  }
   const change = /^\/api\/wiki\/changes\/(\d+)\/undo$/.exec(path);
   if (change) {
     if (request.method !== "POST") throw new HttpError(405, "Method not allowed.");
@@ -109,11 +123,8 @@ async function api(request: IncomingMessage, response: ServerResponse, path: str
   if (match[2] === "events" && request.method === "GET") return events(request, response, id);
   if (match[2] === "messages" && request.method === "POST") {
     const body = await readJson(request);
-    const text = typeof body.text === "string" ? body.text.trim() : "";
-    const requestId = typeof body.requestId === "string" ? body.requestId : "";
+    const { text, requestId } = message(body);
     const voiceSeconds = typeof body.voice === "number" && body.voice >= 0 ? Math.round(body.voice) : undefined;
-    if (!text || text.length > MAX_MESSAGE_CHARS) throw new HttpError(400, `Message must have 1 to ${MAX_MESSAGE_CHARS} characters.`);
-    if (!/^[A-Za-z0-9-]{8,64}$/.test(requestId)) throw new HttpError(400, "requestId must be 8-64 letters, digits, or hyphens.");
     if (!(await chat.threads.send(id, text, requestId, voiceSeconds))) throw new HttpError(404, "Conversation not found.");
     return json(response, 202, {});
   }

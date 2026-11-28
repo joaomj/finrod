@@ -1,0 +1,7 @@
+[Unit]
+Description=Tell the user in Element that Finrod's backup failed
+
+[Service]
+Type=oneshot
+EnvironmentFile=%h/.local/share/finrod/finrod.env
+ExecStart=%h/.local/share/finrod/current/deploy/backup-failed

@@ -1,7 +1,6 @@
 import { readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
-import type { AssistantMessage } from "@earendil-works/pi-ai";
 import type { ConversationId, Extension } from "@earendil-works/pi-durable";
 import { withCanary, type Canary } from "./canary.js";
 import type { ChatMessage, Threads } from "./chat.js";
@@ -155,9 +154,7 @@ export class Dreaming {
     if (fresh.length) {
       const pages = fresh.map(([path, added], n) => [`**${label(n)}. ${path}**`, ...added.map((fact, m) => `- ${label(n)}${m + 1}. ${fact}`)].join("\n"));
       const text = ["Resumo da semana: o que aprendi sobre você.", ...pages, 'Para corrigir, responda, por exemplo, "remova A2" ou "B1: na verdade é ...".'].join("\n\n");
-      const message: AssistantMessage = { role: "assistant", content: [{ type: "text", text }], api: "finrod", provider: "finrod", model: "recap", usage: NO_USAGE, stopReason: "stop", timestamp: Date.now() };
-      const stream = await threads.harness.conversation((await threads.stream()) as ConversationId, context);
-      await stream!.submit({ type: "write", entry: { kind: RECAP_KIND, model: [message], data: { text, at: message.timestamp } }, requestId: `wiki-recap-${change}` }, context);
+      await threads.note(RECAP_KIND, text, `wiki-recap-${change}`);
     }
     await writeFile(`${seenPath}.tmp`, JSON.stringify(Object.fromEntries(facts)), { mode: 0o600 });
     await rename(`${seenPath}.tmp`, seenPath);
@@ -178,14 +175,12 @@ export class Dreaming {
   }
 }
 
-/** One message as the run reads it: its source number, time, and author. */
-const NO_USAGE = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } };
-
 /** A page's letter in a recap: A to Z, then AA, AB, and on. */
 function label(n: number): string {
   return (n >= 26 ? label(Math.floor(n / 26) - 1) : "") + String.fromCharCode(65 + (n % 26));
 }
 
+/** One message as the run reads it: its source number, time, and author. */
 function line(message: ChatMessage): string {
   const at = new Date(message.at).toISOString().slice(0, 16).replace("T", " ");
   return `[#${message.id} ${at} ${message.role === "user" ? "user" : "Finrod"}] ${message.text}`;

@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import { createCipheriv, randomBytes, scryptSync } from "node:crypto";
 import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
 import { test } from "node:test";
-import { call, follow, newDataDir, post, startServer, wikiChanges, type Message, type State, type WikiChange } from "./finrod.ts";
+import { promisify } from "node:util";
+import { call, follow, GATEWAY_TOKEN, newDataDir, post, startServer, wikiChanges, type Message, type State, type WikiChange } from "./finrod.ts";
 
 const answered = (state: State) => !state.live.busy && state.messages.some((m) => m.role === "assistant" && !m.error);
 
@@ -117,6 +119,19 @@ test("every answer waits for the gateway until it is acknowledged, across restar
     assert.deepEqual((await answers(second.base)).answers, []);
   } finally {
     await second.kill();
+  }
+});
+
+test("a failed backup reaches the gateway as one answer, even when the alert runs twice", async () => {
+  const server = await startServer(await newDataDir(), { hang: false });
+  try {
+    const env = { ...process.env, FINROD_GATEWAY_TOKEN: GATEWAY_TOKEN, FINROD_PORT: new URL(server.base).port, MONITOR_INVOCATION_ID: "0123456789abcdef0123456789abcdef" };
+    for (let run = 0; run < 2; run++) await promisify(execFile)("deploy/backup-failed", { env });
+    const { answers } = (await (await call(`${server.base}/api/gateway/answers`)).json()) as { answers: Message[] };
+    assert.equal(answers.length, 1);
+    assert.match(answers[0]!.text, /^O backup diário dos seus dados falhou em \d\d\/\d\d\/\d{4}/);
+  } finally {
+    await server.kill();
   }
 });
 

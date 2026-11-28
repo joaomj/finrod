@@ -84,6 +84,9 @@ export type ChatMessage = {
 /** Kind of an input that carries more than its text, such as the length of the voice note it came from. */
 const MESSAGE_KIND = "finrod.message";
 type MessageData = { text: string; voice?: number };
+/** Kind of a message from the server itself, such as a failed backup, that reaches the user as an answer. */
+export const NOTICE_KIND = "finrod.notice";
+const NO_USAGE = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } };
 export type LiveStatus = { busy: boolean; partial?: string; retry?: string; tool?: string };
 
 type ThreadsOpen = {
@@ -165,6 +168,16 @@ export class Threads {
         : { type: "input" as const, content: text, requestId, entry: { kind: MESSAGE_KIND, data: { text, voice } satisfies MessageData } };
     await conversation.submit(draft, context);
     return true;
+  }
+
+  /**
+   * Write `text` to the user's stream as an answer of kind `kind`; the gateway delivers it, and the chat model reads it
+   * with what follows. A repeated `requestId` writes nothing more.
+   */
+  async note(kind: string, text: string, requestId: string): Promise<void> {
+    const message: AssistantMessage = { role: "assistant", content: [{ type: "text", text }], api: "finrod", provider: "finrod", model: kind, usage: NO_USAGE, stopReason: "stop", timestamp: Date.now() };
+    const stream = await this.harness.conversation((await this.stream()) as ConversationId, context);
+    await stream!.submit({ type: "write", entry: { kind, model: [message], data: { text, at: message.timestamp } }, requestId }, context);
   }
 
   /** The answers in one conversation after entry `after`, oldest first. */
@@ -318,9 +331,9 @@ export function messagesOf(view: ConversationView): ChatMessage[] {
     if (entry.kind === "pi.tool-result" && message?.role === "toolResult" && RESEARCH_TOOLS.has(message.toolName) && !message.isError) {
       const text = message.content.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("\n");
       found.push(...sourcesFrom(text));
-    } else if (entry.kind === RECAP_KIND) {
+    } else if (entry.kind === RECAP_KIND || entry.kind === NOTICE_KIND) {
       const { text, at } = entry.data as { text: string; at: number };
-      messages.push({ id: entry.id, role: "assistant", at, text, recap: true });
+      messages.push({ id: entry.id, role: "assistant", at, text, ...(entry.kind === RECAP_KIND ? { recap: true as const } : {}) });
     } else if (entry.kind === MESSAGE_KIND) {
       const data = entry.data as MessageData;
       found = [];
