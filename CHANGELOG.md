@@ -4,6 +4,10 @@ This file records user-facing changes.
 
 ## [Unreleased]
 
+### Fixed
+
+- A correction to the weekly list, such as "remova A2", now changes the right fact when you send it hours or days after the list. Before, the wiki update that read the correction no longer had the list, so it could not tell which fact A2 was.
+
 ## [0.12.0] - 2026-11-22
 
 ### Changed

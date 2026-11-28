@@ -4,7 +4,7 @@
 // answers with the model ID of the request. Any other answer names the facts of the core page it was given, so a test
 // can see what reached the model.
 // As the wiki update (a request that offers write_page): each user message "remember: X", in Finrod or in the ChatGPT
-// import, adds X to the core page,
+// import, adds X to the core page, "remova A1" removes from it the fact the recap in the input numbers A1,
 // "note <page>: X" writes X to that page, and "unsourced <page>: X" writes X without its source, which Finrod must
 // refuse. Memories from before the wiki go to the core page. A cleanup removes the core facts that start with "stale:".
 // FINROD_STUB_HANG=1 makes an answer stop after its first words and never finish, as when the process dies mid-answer.
@@ -24,6 +24,7 @@ function wikiEdits(input, model) {
     return kept.length < core.length ? [{ path: "core.md", summary: "Core", content: kept.join("\n") }] : [];
   }
   const pages = new Map();
+  const numbered = new Map([...input.matchAll(/^- ([A-Z]+\d+)\. (.+)$/gm)].map(([, label, fact]) => [label, fact]));
   const sourced = (fact, source) => `- ${fact} (source: ${source})`;
   for (const line of input.split("\n")) {
     const memory = /^\[memory (m-[0-9a-f]{8})\] (.+)$/.exec(line);
@@ -35,6 +36,8 @@ function wikiEdits(input, model) {
     const remember = /^remember: (.+)$/.exec(message);
     const note = /^(note|unsourced) ([a-z0-9/-]+\.md): (.+)$/.exec(message);
     if (remember) core.push(sourced(remember[1], id));
+    const remove = /^remova ([A-Z]+\d+)$/.exec(message);
+    if (remove) core.splice(0, core.length, ...core.filter((fact) => !fact.startsWith(`- ${numbered.get(remove[1])} (source:`)));
     if (note) pages.set(note[2], note[1] === "note" ? sourced(note[3], id) : `- ${note[3]}`);
   }
   const calls = [...pages].map(([path, fact]) => ({ path, summary: `About ${path}, by ${model}`, content: fact }));

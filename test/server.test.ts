@@ -206,9 +206,19 @@ test("a cleanup runs on its own once due, with no new messages, prunes what is n
     assert.match(first!, /\*\*A\. core\.md\*\*\n- A1\. likes tea\n\nPara corrigir/, "the recap numbers each fact the cleanup kept");
     assert.doesNotMatch(first!, /bakery/, "and leaves out what it removed");
 
-    await post(server.base, `/api/conversations/${id}/messages`, { text: "remember: likes coffee", requestId: "request-0403" });
+    // The update after the cleanup reads the recap; the correction comes in a later one.
+    const recapId = (await follow(server.base, id, () => true)).at(-1)!.messages.find((m) => m.text === first)!.id;
+    const dream = join(dir, "profiles", "default", "dream.json");
+    for (let start = Date.now(); (JSON.parse(await readFile(dream, "utf8")) as { after: number }).after < recapId; ) {
+      assert.ok(Date.now() - start < 15_000, "an update reads the recap");
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    await post(server.base, `/api/conversations/${id}/messages`, { text: "remova A1", requestId: "request-0403" });
+    await follow(server.base, id, (state) => !state.live.busy && state.messages.at(-1)!.role === "assistant" && state.messages.at(-2)!.text === "remova A1");
+    await post(server.base, `/api/conversations/${id}/messages`, { text: "remember: likes coffee", requestId: "request-0404" });
     const [, second] = await recaps(2);
     assert.match(second!, /\*\*A\. core\.md\*\*\n- A1\. likes coffee\n\nPara corrigir/, "the next recap holds only what is new since the last");
+    assert.doesNotMatch(await readFile(join(dir, "profiles", "default", "wiki", "core.md"), "utf8"), /likes tea/, "a later update removes the fact the recap numbered A1");
   } finally {
     await server.kill();
   }

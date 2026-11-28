@@ -76,6 +76,8 @@ export type ChatMessage = {
   text: string;
   error?: string;
   sources?: Source[];
+  /** A weekly recap, whose numbers such as A2 the user's corrections cite. */
+  recap?: true;
   /** Seconds of speech a spoken message was transcribed from. */
   voice?: number;
 };
@@ -318,7 +320,7 @@ export function messagesOf(view: ConversationView): ChatMessage[] {
       found.push(...sourcesFrom(text));
     } else if (entry.kind === RECAP_KIND) {
       const { text, at } = entry.data as { text: string; at: number };
-      messages.push({ id: entry.id, role: "assistant", at, text });
+      messages.push({ id: entry.id, role: "assistant", at, text, recap: true });
     } else if (entry.kind === MESSAGE_KIND) {
       const data = entry.data as MessageData;
       found = [];

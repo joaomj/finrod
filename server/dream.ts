@@ -83,6 +83,9 @@ export class Dreaming {
     const { messages: said, busy } = await threads.activity(await threads.stream());
     let budget = MAX_INPUT_CHARS;
     const fresh = said.filter((message) => message.id > state.after).filter((message, n) => (budget -= message.text.length) >= 0 || n === 0);
+    // A correction such as "remova A2" can come long after the update that read the recap, so the recap comes along.
+    const latest = said.findLast((message) => message.recap);
+    const recap = latest && latest.id <= state.after ? latest : undefined;
     const legacy = await legacyMemories(profileDir, passphrase);
     if (legacy?.length === 0) await retireLegacyMemories(profileDir);
     // What the user wrote in ChatGPT waits until the wiki has read Finrod's own messages.
@@ -99,6 +102,7 @@ export class Dreaming {
       `core.md:\n${core || "(empty)"}`,
       `index.md:\n${index || "(empty)"}`,
       ...(legacy?.length ? [`Memories the user approved before the wiki:\n${legacy.map(({ id, text }) => `[memory ${id}] ${text}`).join("\n")}`] : []),
+      ...(fresh.length && recap ? [`The last recap, which numbers such as A2 in the conversation refer to:\n${line(recap)}`] : []),
       ...(fresh.length ? [`Conversation since the last update:\n${fresh.map(line).join("\n")}`] : []),
       ...(imported.length ? [`What the user wrote in ChatGPT before Finrod, oldest first:\n${imported.map((message) => importedLine(message)).join("\n")}`] : []),
     ].join("\n\n");
