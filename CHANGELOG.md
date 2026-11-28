@@ -4,6 +4,10 @@ This file records user-facing changes.
 
 ## [Unreleased]
 
+### Changed
+
+- The wiki keeps only facts that rest on what you wrote. An update can no longer save a fact whose only source is one of Finrod's answers, one of ChatGPT's answers in the import, or a message that does not exist. A wrong answer or a web page that an answer repeats no longer becomes a fact about you.
+
 ## [0.14.0] - 2026-11-28
 
 ### Added

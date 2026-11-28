@@ -13,7 +13,15 @@ export const MAX_PAGE_CHARS = 8_000;
 export const MAX_INDEX_PAGES = 60;
 const INDEX = "index.md";
 const PAGE_PATH = /^(?:[a-z0-9-]+\/)?[a-z0-9-]+\.md$/;
-const SOURCE = /\(source: [^()]+\)$/;
+const SOURCE = /\(source: ([^()]+)\)$/;
+
+/** Who wrote each message a fact can cite; `undefined` when there is no such message. */
+export type Authors = {
+  /** The stream's messages, cited as `#123`, by entry number. */
+  stream: () => Promise<Map<number, "user" | "assistant">>;
+  /** The ChatGPT import's messages, cited as `chatgpt #c123`. */
+  chatgpt: (id: number) => "user" | "assistant" | undefined;
+};
 
 /** One page as a change saw it; `undefined` when the page did not exist. */
 type PageState = { content: string; summary: string } | undefined;
@@ -192,10 +200,40 @@ function refusal(path: string, content: string): string | undefined {
   return undefined;
 }
 
+/**
+ * Why the page's sources are not the user's own words, or `undefined` when they are. A fact rests on what the user
+ * said: Finrod's answers and ChatGPT's can be wrong or quote a web page, and a source that names no message proves nothing.
+ */
+async function foreignSources(content: string, authors: Authors): Promise<string | undefined> {
+  let stream: Map<number, "user" | "assistant"> | undefined;
+  const problems = new Set<string>();
+  for (const line of content.split("\n")) {
+    for (const source of SOURCE.exec(line.trim())?.[1]!.split(",").map((part) => part.trim()) ?? []) {
+      const own = /^#(\d+)$/.exec(source);
+      const imported = /^chatgpt #c(\d+)$/.exec(source);
+      if (/^memory m-[0-9a-f]+$/.test(source)) continue;
+      const author = own ? (stream ??= await authors.stream()).get(Number(own[1])) : imported ? authors.chatgpt(Number(imported[1])) : undefined;
+      if (author === "user") continue;
+      problems.add(
+        !own && !imported
+          ? `"${source}" is not a source`
+          : author
+            ? `${source} is ${own ? "Finrod's" : "ChatGPT's"} answer`
+            : `${source} is no message`,
+      );
+    }
+  }
+  if (!problems.size) return undefined;
+  return `Each source must be a message the user wrote: #123, chatgpt #c123, or memory m-1a2b3c4d. ${[...problems].slice(0, 5).join("; ")}. Cite the user's message that says the fact, or leave the fact out.`;
+}
+
 const text = (value: string) => ({ output: [{ type: "text" as const, text: value }] });
 
-/** `wiki` lets a model read pages; `wiki-edit` lets the dreaming run change them, recorded under its conversation's ID. */
-export function wikiTools(wiki: Wiki) {
+/**
+ * `wiki` lets a model read pages; `wiki-edit` lets the dreaming run change them, recorded under its conversation's ID,
+ * and only with facts that cite what the user wrote, as `authors` tells.
+ */
+export function wikiTools(wiki: Wiki, authors: Authors) {
   const readPage = defineTool({
     name: "read_page",
     description: "Read a page of your notes about the user, by its path in the index.",
@@ -217,7 +255,7 @@ export function wikiTools(wiki: Wiki) {
     replay: "safe",
     execute: async (args, api) => {
       const content = `${args.content.trim()}\n`;
-      const refused = refusal(args.path, content);
+      const refused = refusal(args.path, content) ?? (await foreignSources(content, authors));
       if (refused) throw new Error(refused);
       const index = await wiki.index();
       if (args.path !== CORE_PAGE && !index.has(args.path) && index.size >= MAX_INDEX_PAGES) {

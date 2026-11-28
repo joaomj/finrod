@@ -5,8 +5,8 @@
 // can see what reached the model.
 // As the wiki update (a request that offers write_page): each user message "remember: X", in Finrod or in the ChatGPT
 // import, adds X to the core page, "remova A1" removes from it the fact the recap in the input numbers A1,
-// "note <page>: X" writes X to that page, and "unsourced <page>: X" writes X without its source, which Finrod must
-// refuse. Memories from before the wiki go to the core page. A cleanup removes the core facts that start with "stale:".
+// "note <page>: X" writes X to that page, "unsourced <page>: X" writes X without its source, which Finrod must
+// refuse, and "cite <sources> <page>: X" writes X to that page citing <sources> instead of the message itself. Memories from before the wiki go to the core page. A cleanup removes the core facts that start with "stale:".
 // FINROD_STUB_HANG=1 makes an answer stop after its first words and never finish, as when the process dies mid-answer.
 // "fetch: <url>" makes it call web_fetch. A request that does not demand zero data retention and no data collection is
 // refused, and so is one without the canary in its instructions when FINROD_CANARY_FILE is set.
@@ -35,6 +35,8 @@ function wikiEdits(input, model) {
     const id = number.startsWith("c") ? `chatgpt #${number}` : `#${number}`;
     const remember = /^remember: (.+)$/.exec(message);
     const note = /^(note|unsourced) ([a-z0-9/-]+\.md): (.+)$/.exec(message);
+    const cite = /^cite (.+?) ([a-z0-9/-]+\.md): (.+)$/.exec(message);
+    if (cite) pages.set(cite[2], sourced(cite[3], cite[1]));
     if (remember) core.push(sourced(remember[1], id));
     const remove = /^remova ([A-Z]+\d+)$/.exec(message);
     if (remove) core.splice(0, core.length, ...core.filter((fact) => !fact.startsWith(`- ${numbered.get(remove[1])} (source:`)));

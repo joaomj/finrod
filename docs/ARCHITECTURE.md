@@ -105,7 +105,11 @@ page but the core page with a one-line summary.
   hold, and leaves their organization to the model.
 - **Sources.** `write_page` refuses a page in which a line is not a heading
   or a fact as a list item that ends in `(source: ...)`, such as
-  `(source: #123)` for entry 123 of the conversation.
+  `(source: #123)` for entry 123 of the conversation. Each source must be a
+  message the user wrote: `#123` in the stream or `chatgpt #c123` in the
+  import. A source that is Finrod's answer, ChatGPT's answer, or no message
+  is refused, because answers can be wrong or repeat a web page. Memories
+  from before the wiki, `memory m-...`, are accepted by their form.
 - **Recap.** Updates run silently. After each cleanup, Finrod adds a
   `finrod.recap` entry to the stream: the facts the wiki holds that the last
   recap did not, numbered by page (A1, A2, B1). `recap.json` keeps the facts

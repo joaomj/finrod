@@ -267,10 +267,13 @@ export class Chat {
     await wiki.open();
     const voice = await Voice.open(join(dir, "voice"), config.transcribeCommand);
     const registry = createRegistry();
-    const { reading, editing } = wikiTools(wiki);
-    // The search reads the stream through `threads`, which opens below.
+    // The search and the wiki's source check read the stream through `threads`, which opens below.
     let threads: Threads | undefined;
     const chatgpt = ChatGPT.open(join(dir, "chatgpt", "chatgpt.sqlite"));
+    const { reading, editing } = wikiTools(wiki, {
+      stream: async () => new Map((await threads!.activity(await threads!.stream())).messages.map((message) => [message.id, message.role])),
+      chatgpt: (id) => chatgpt?.around(id, 0)[0]?.role,
+    });
     const search = new Search(join(dir, "search.sqlite"), wiki, async () => (await threads!.activity(await threads!.stream())).messages, chatgpt);
     const recalling = searching(search);
     const chatting = [research(config.canary), recalling, reading, clock()];

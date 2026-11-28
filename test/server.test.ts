@@ -372,6 +372,41 @@ test("a ChatGPT import is searched and taken into the wiki, and undoing its chan
   }
 });
 
+test("a fact must cite what the user wrote: one that cites Finrod's answer, ChatGPT's, or no message is refused", async () => {
+  const dir = await newDataDir();
+  const profile = join(dir, "profiles", "default");
+  await mkdir(join(profile, "chatgpt"), { recursive: true });
+  writeChatGPT(join(profile, "chatgpt", "chatgpt.sqlite"), [
+    { role: "user", text: "Joguei xadrez hoje" },
+    { role: "assistant", text: "Que ótimo! O xadrez treina a memória." },
+    { role: "user", text: "cite chatgpt #c2 topics/praise.md: o xadrez treina a memória" },
+    { role: "user", text: "cite chatgpt #c1 topics/chess.md: joga xadrez" },
+  ]);
+  const server = await startServer(dir, { hang: false, wikiIdleSeconds: 1 });
+  try {
+    const id = ((await (await call(`${server.base}/api/stream`)).json()) as { id: number }).id;
+    let n = 800;
+    const ask = async (text: string) => {
+      const before = (await follow(server.base, id, () => true)).at(-1)!.messages.length;
+      await post(server.base, `/api/conversations/${id}/messages`, { text, requestId: `request-0${++n}` });
+      const after = await follow(server.base, id, (state) => !state.live.busy && state.messages.length >= before + 2);
+      return after.at(-1)!.messages.slice(before);
+    };
+    const [said, answer] = await ask("Meu irmão se chama Pedro");
+    await ask(`cite #${answer!.id} topics/echo.md: Finrod's own words`);
+    await ask("cite #99999 topics/ghost.md: a message nobody wrote");
+    await ask(`cite #${said!.id}, chatgpt #c1 topics/brother.md: tem um irmão, Pedro`);
+
+    // The first update reads the import, while the stream is still empty; later ones read the stream in order. So once
+    // the pages of the import's last message and the stream's last message are written, every page above was tried.
+    const written = (found: WikiChange[]) => new Set(found.flatMap((change) => change.pages.map((page) => page.path)));
+    const changes = await wikiChanges(dir, (found) => written(found).has("topics/chess.md") && written(found).has("topics/brother.md"));
+    assert.deepEqual(changes.flatMap((change) => change.pages.map((page) => page.path)).sort(), ["topics/brother.md", "topics/chess.md"], "only the facts that cite the user are written");
+  } finally {
+    await server.kill();
+  }
+});
+
 test("with a canary, the chat and the wiki updates carry it to the model, and research never sends it out", async () => {
   const dir = await newDataDir();
   const url = "http://canarytokens.example/finrod-test-0123456789/index.html";
