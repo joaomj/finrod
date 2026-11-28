@@ -4,6 +4,8 @@ This file records user-facing changes.
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-11-28
+
 ### Added
 
 - A daily backup of the encrypted chats and wiki to Cloud Storage. Each run downloads the new copy and checks that it restores. Set `FINROD_BACKUP_BUCKET` and enable `finrod-backup.timer`; see Operations.
