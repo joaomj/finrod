@@ -367,7 +367,7 @@ The messenger channel is a Matrix server on the mini PC. It runs as user
 | PostgreSQL, for MAS only | `127.0.0.1:5433` |
 | Units | `~/.config/containers/systemd/matrix-{pg,mas,synapse}.container` (Podman Quadlet) |
 | State | `~/matrix/`, mode `0700`: `secrets.env`, `mas/config.yaml`, `synapse/`, `pg/`, `accounts/` |
-| Discovery | Cloudflare Worker `matrix-well-known` on `example.org` serves `/.well-known/matrix/client` and nothing else |
+| Discovery | None. `example.org` has no public address, so the Tailscale name of the mini PC is not published. Clients sign in with the Synapse address |
 | Tailnet access | The policy grant from the iPhone, laptop, and Mac mini to `minipc` allows `tcp:8448-8449` |
 
 ### Install
@@ -403,10 +403,9 @@ file in `accounts/`. Keep `accounts/finrod`: the gateway reads it.
 
 ### Clients
 
-Element X on the iPhones; Element Desktop on the computers. Sign in with
-the homeserver `example.org`. If the client cannot find it, enter the
-server address `https://host.tailnet.ts.net:8448` instead; the
-account is the same. Set up key backup and keep the recovery
+Element X on the iPhones; Element Desktop on the computers. To sign in,
+enter the server address `https://host.tailnet.ts.net:8448`. The
+account is `@<name>:example.org`. Set up key backup and keep the recovery
 key. For notifications, turn on **Settings > Notifications > Enable
 notifications on this device** in Element X. Notifications need the mini
 PC to reach `matrix.org`; they carry only event IDs.
