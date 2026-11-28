@@ -4,6 +4,8 @@ This file records user-facing changes.
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-11-28
+
 ### Added
 
 - The wiki keeps its history in Git, in the encrypted data folder and never on a remote. Each update and each undo is one commit, and an edit made by hand while Finrod was stopped is committed at the next start. Read it with `git log -p` in the wiki folder; see Operations. Git must be installed.
