@@ -357,6 +357,38 @@ edit becomes a commit. To take back an update, use its ID from the commit
 subject with `POST /api/wiki/changes/<id>/undo`, as in
 [Roll back](#roll-back); the undo is also a commit.
 
+## Wiki evaluation
+
+`data/profiles/default/evals/recaps/` holds the user's verdicts on the facts
+of past recaps: one JSON file per recap, named by the recap's entry number.
+Each fact has its label, `kept` or `removed`, and the text of the messages it
+cites. The files are the user's data, so they stay in the encrypted folder and
+never in Git.
+
+`dist/wiki-eval.js` asks the wiki model, with the instructions in
+`server/prompts/wiki-schema.md`, whether it keeps each labelled fact. It
+reports how many facts the user removed it would still keep, and how many the
+user kept it would drop, by fact number only. It changes no page. Run it after
+each change to the wiki's instructions, from a build of that change, such as
+the one `scripts/server-test.sh` leaves in `~/finrod-dev`:
+
+```sh
+cd ~/finrod-dev
+CLAUDE_DIRECTSDK_COMMAND=$HOME/.local/bin/claude node dist/wiki-eval.js \
+  ~/.local/share/finrod/data/profiles/default/evals/recaps/*.json
+```
+
+It runs on `FINROD_WIKI_MODEL`, `opus` by default, through the server's
+Claude Code login, one session per page, so it uses subscription quota.
+
+To add a recap, write its file with `recap`, `facts`, and each fact's `id`,
+`page`, `fact`, `source`, and `label` from the user's replies, then add the
+cited texts from the laptop:
+
+```sh
+ssh <user>@<server> 'cd ~/.local/share/finrod/data/profiles/default && python3 - evals/recaps/<recap>.json' < scripts/recap-sources.py
+```
+
 ## Backup and restore
 
 The encrypted data folder, `data.crypt`, is the only state: chats, the wiki,

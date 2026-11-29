@@ -29,13 +29,14 @@ streaming, tool calls, retries, and the restart-safe log.
 | Wiki update | After a quiet period, a separate conversation updates the wiki from the chat and reports the change | `server/dream.ts` |
 | Old memories | Read the approved memories of `memories.enc` once, for the first wiki update | `server/memories.ts` |
 | ChatGPT import | Read the user's ChatGPT history in `chatgpt/chatgpt.sqlite`, for search and the wiki | `server/chatgpt.ts` |
+| Wiki evaluation | Ask the wiki model which of the facts the user labelled after a recap it keeps, and compare | `server/wiki-eval.ts`, `scripts/recap-sources.py` |
 | Voice | Audio upload, transcription, audio deletion | `server/voice.ts` |
 | Speech to text | faster-whisper in `python:3.12-slim`, its setup and pinned versions | `deploy/stt/` |
 | Research | `web_search` and `web_fetch` tools through Exa MCP | `server/research.ts` |
 | Prompt | The model's instructions, kept as Markdown and bundled as text by the build | `server/prompts/` |
 | Clock | `clock` tool: the current date and time in the server's time zone | `server/clock.ts` |
 | Gateway | Matrix sign-in, encryption keys, routing, delivery | `gateway/main.ts` |
-| Build | Bundle Finrod and the gateway into `dist/` | `scripts/build.mjs` |
+| Build | Bundle Finrod, the gateway, and the wiki evaluation into `dist/` | `scripts/build.mjs` |
 | Release archive | Built code, production dependencies, deploy files, checksum | `scripts/package.sh` |
 | Data unlock | Read the passphrase from Proton Pass, mount the gocryptfs folder | `deploy/data-unlock`, `deploy/data-encrypt` |
 | Deployment | systemd user units and the update script | `deploy/` |
@@ -166,6 +167,7 @@ Finrod's data directory (`FINROD_DATA_DIR`) holds one folder per profile
   wiki-changes/        what each wiki update changed, before and after, for undo
   search.sqlite        the search index of messages and pages; derived, safe to delete
   dream.json           how far the wiki has read the conversation and the import; the update in progress
+  evals/recaps/        the user's verdicts on past recaps' facts, for the wiki evaluation
   memories.enc         memories from before the wiki, until the first update imports them
   chatgpt/             the ChatGPT import: chatgpt.sqlite, and the user's recordings in audio/
   gateway-cursor.json  the newest answer the gateway delivered

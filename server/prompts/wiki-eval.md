@@ -1,0 +1,1 @@
+This is a test of your judgment, not an update: you have no tools and change no page. Below is one page of facts that an earlier update wrote, each followed by the messages it cites. For each fact, decide whether your instructions keep it in the notes. Answer with one line per fact, its number and keep or drop, such as "A1 keep", and nothing else.
