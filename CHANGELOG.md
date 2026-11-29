@@ -6,6 +6,7 @@ This file records user-facing changes.
 
 ### Changed
 
+- The wiki keeps who you are and how you think, and leaves out the logistics of your tasks: purchases, equipment, settings, paperwork, cases, job applications, and the steps and amounts of any task. Search still finds them in your messages. The weekly cleanup removes stored facts of that kind too.
 - The wiki keeps only facts that rest on what you wrote. An update can no longer save a fact whose only source is one of Finrod's answers, one of ChatGPT's answers in the import, or a message that does not exist. A wrong answer or a web page that an answer repeats no longer becomes a fact about you.
 
 ## [0.14.0] - 2026-11-28
