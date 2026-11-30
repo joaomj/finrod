@@ -87,6 +87,12 @@ const saveRooms = () => writeFile(roomsFile, JSON.stringify(Object.fromEntries(r
 
 /** The core is unreachable or failing on its side, so the same request can succeed later. */
 class CoreDown extends Error {}
+/** The core refused the request for good, with this HTTP status. */
+class Refused extends Error {
+  constructor(readonly status: number, message: string) {
+    super(message);
+  }
+}
 
 async function core(user: string, path: string, init: RequestInit = {}) {
   const response = await fetch(config.cores.get(user)! + path, {
@@ -97,7 +103,7 @@ async function core(user: string, path: string, init: RequestInit = {}) {
   });
   if (!response.ok) {
     const message = `${init.method ?? "GET"} ${path} for ${user} returned ${response.status}: ${await response.text()}`;
-    throw response.status >= 500 ? new CoreDown(message) : new Error(message);
+    throw response.status >= 500 ? new CoreDown(message) : new Refused(response.status, message);
   }
   return response.json() as Promise<Record<string, unknown>>;
 }
@@ -136,6 +142,14 @@ async function transcribe(user: string, content: Record<string, any>): Promise<s
   return String(answer.text ?? "");
 }
 
+const READS = "Eu leio texto, voz, imagens, PDF e arquivos .txt.";
+/** What the user reads when the core refuses a file, by HTTP status. */
+const UNREADABLE: Record<number, string> = {
+  413: "Esse arquivo é grande demais: o limite é 10 MB.",
+  415: `Não consigo ler esse tipo de arquivo. ${READS}`,
+  422: "Não consegui ler esse arquivo. Um PDF escaneado, sem texto, eu ainda não leio.",
+};
+
 async function forward(user: string, event: InstanceType<typeof sdk.MatrixEvent>) {
   const content = event.getContent();
   // A sync can deliver an event again; the core drops a repeated requestId.
@@ -145,12 +159,25 @@ async function forward(user: string, event: InstanceType<typeof sdk.MatrixEvent>
   else if (content.msgtype === "m.audio") {
     const seconds = typeof content.info?.duration === "number" ? Math.round(content.info.duration / 1000) : 0;
     body = { text: await transcribe(user, content), voice: seconds };
+  } else if (content.msgtype === "m.image" || content.msgtype === "m.file") {
+    // With `filename`, `body` is the caption the user wrote; without it, `body` is the file's name.
+    const name = String(content.filename ?? content.body ?? "file");
+    const caption = content.filename && content.body !== content.filename ? String(content.body ?? "") : "";
+    const data = (await download(content)).toString("base64");
+    body = { text: caption, file: { name, type: String(content.info?.mimetype ?? ""), data } };
   } else {
-    await client.sendTextMessage(event.getRoomId()!, "Por enquanto eu leio só texto e mensagens de voz.");
+    await client.sendTextMessage(event.getRoomId()!, `Por enquanto não leio esse tipo de mensagem. ${READS}`);
     return;
   }
   const { id } = await core(user, "/api/stream");
-  await core(user, `/api/conversations/${id}/messages`, { method: "POST", body: JSON.stringify({ ...body, requestId }) });
+  try {
+    await core(user, `/api/conversations/${id}/messages`, { method: "POST", body: JSON.stringify({ ...body, requestId }) });
+  } catch (error) {
+    const unreadable = body.file && error instanceof Refused ? UNREADABLE[error.status] : undefined;
+    if (!unreadable) throw error;
+    log(`The core could not read a file from ${user}: status ${(error as Refused).status}.`);
+    await client.sendTextMessage(event.getRoomId()!, unreadable);
+  }
 }
 
 client.on(sdk.RoomMemberEvent.Membership, async (event, member) => {

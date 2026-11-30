@@ -5,9 +5,10 @@ import { createServer } from "node:net";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { after } from "node:test";
+import photon from "@silvia-odwyer/photon-node";
 
 export type WikiChange = { change: number; pages: { path: string; added: string[]; removed: string[] }[] };
-export type Message = { id: number; role: "user" | "assistant"; text: string; error?: string };
+export type Message = { id: number; role: "user" | "assistant"; text: string; error?: string; file?: string };
 export type Live = { busy: boolean; partial?: string };
 export type State = { messages: Message[]; live: Live };
 
@@ -44,7 +45,7 @@ export async function freePort(): Promise<number> {
  * Start the built server on `dataDir` with the OpenRouter stub preloaded, or, with `live`, on the real Claude models
  * through the Claude Code login on this machine. The wiki waits an hour unless told otherwise.
  */
-export async function startServer(dataDir: string, options: { hang: boolean; live?: boolean; model?: string; wikiModel?: string; wikiIdleSeconds?: number; wikiCleanupSeconds?: number; port?: number; canaryFile?: string }) {
+export async function startServer(dataDir: string, options: { hang: boolean; live?: boolean; model?: string; wikiModel?: string; wikiIdleSeconds?: number; wikiCleanupSeconds?: number; port?: number; canaryFile?: string; contextTokens?: number }) {
   const port = options.port ?? (await freePort());
   const provider = options.live
     ? { FINROD_PROVIDER: "claude-directsdk", CLAUDE_DIRECTSDK_COMMAND: join(homedir(), ".local", "bin", "claude"), DISABLE_AUTOUPDATER: "1" }
@@ -58,6 +59,7 @@ export async function startServer(dataDir: string, options: { hang: boolean; liv
       ...(options.model ? { FINROD_MODEL: options.model } : {}),
       ...(options.wikiModel ? { FINROD_WIKI_MODEL: options.wikiModel } : {}),
       ...(options.canaryFile ? { FINROD_CANARY_FILE: options.canaryFile } : {}),
+      ...(options.contextTokens ? { FINROD_CONTEXT_TOKENS: String(options.contextTokens) } : {}),
       FINROD_GATEWAY_TOKEN: GATEWAY_TOKEN,
       FINROD_TRANSCRIBE_COMMAND: "test/stub-transcribe.mjs",
       FINROD_MEMORY_KEY_FILE: join(dataDir, "memory-key"),
@@ -104,6 +106,38 @@ export async function wikiChanges(dataDir: string, done: (changes: WikiChange[])
     if (await done(changed)) return changed;
   }
   throw new Error("Timed out waiting for the wiki to change.");
+}
+
+/** A one-page PDF whose page shows `text`, or no text at all, like a scan. */
+export function pdf(text: string): Buffer {
+  const content = text ? `BT /F1 12 Tf 10 50 Td (${text}) Tj ET` : "";
+  const objects = [
+    "<< /Type /Catalog /Pages 2 0 R >>",
+    "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 100] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
+    `<< /Length ${content.length} >>\nstream\n${content}\nendstream`,
+    "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+  ];
+  let out = "%PDF-1.4\n";
+  const offsets = objects.map((body, index) => {
+    const offset = out.length;
+    out += `${index + 1} 0 obj\n${body}\nendobj\n`;
+    return offset;
+  });
+  const xref = out.length;
+  out += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n${offsets.map((offset) => `${String(offset).padStart(10, "0")} 00000 n \n`).join("")}`;
+  out += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+  return Buffer.from(out, "latin1");
+}
+
+/** A grey PNG of `width` by `height` pixels. */
+export function png(width: number, height: number): Buffer {
+  const image = new photon.PhotonImage(new Uint8Array(width * height * 4).fill(200), width, height);
+  try {
+    return Buffer.from(image.get_bytes());
+  } finally {
+    image.free();
+  }
 }
 
 export async function post(base: string, path: string, body?: unknown) {

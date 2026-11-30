@@ -6,7 +6,7 @@ import { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
 import { test } from "node:test";
 import { promisify } from "node:util";
-import { call, follow, GATEWAY_TOKEN, newDataDir, post, startServer, wikiChanges, type Message, type State, type WikiChange } from "./finrod.ts";
+import { call, follow, GATEWAY_TOKEN, newDataDir, pdf, png, post, startServer, wikiChanges, type Message, type State, type WikiChange } from "./finrod.ts";
 
 const answered = (state: State) => !state.live.busy && state.messages.some((m) => m.role === "assistant" && !m.error);
 
@@ -422,6 +422,70 @@ test("with a canary, the chat and the wiki updates carry it to the model, and re
     await post(server.base, `/api/conversations/${id}/messages`, { text: `fetch: ${url}`, requestId: "request-0702" });
     const fetched = (await follow(server.base, id, (state) => !state.live.busy && state.messages.length === 4)).at(-1)!;
     assert.match(fetched.messages.at(-1)!.text, /^Read: .*refused: the request contains the canary/s);
+  } finally {
+    await server.kill();
+  }
+});
+
+test("a file reaches the model, its caption beside it, but search and the log never see what it holds", async () => {
+  const server = await startServer(await newDataDir(), { hang: false });
+  try {
+    const id = ((await (await call(`${server.base}/api/stream`)).json()) as { id: number }).id;
+    let sent = 0;
+    const send = async (body: Record<string, unknown>) => {
+      const answers = sent++;
+      const watching = follow(server.base, id, (state) => !state.live.busy && state.messages.filter((m) => m.role === "assistant").length > answers);
+      const response = await call(`${server.base}/api/conversations/${id}/messages`, { method: "POST", body: JSON.stringify({ ...body, requestId: `file-request-${sent}` }) });
+      if (response.status !== 202) {
+        sent--;
+        return response.status;
+      }
+      return (await watching).at(-1)!.messages.filter((m) => m.role === "assistant").at(-1)!.text;
+    };
+    const file = (name: string, type: string, bytes: Buffer) => ({ name, type, data: bytes.toString("base64") });
+
+    assert.equal(await send({ text: "what does it say?", file: file("notes.txt", "text/plain", Buffer.from("secret-file-words in a note")) }), 'Stub answer to: <file name="notes.txt">\nsecret-file-words in a note\n</file> what does it say?');
+    // Element can send a PDF with no type; its first bytes tell.
+    assert.equal(await send({ text: "", file: file("report.pdf", "", pdf("secret-pdf-words")) }), 'Stub answer to: <file name="report.pdf">\nsecret-pdf-words\n</file>');
+    assert.equal(await send({ text: "and this?", file: file("photo.jpg", "image/jpeg", png(3000, 100)) }), "Stub answer to: [image image/png 2000x67] and this?", "the image is scaled down, and its real type is sent");
+    assert.equal(await send({ text: "", file: file("scan.pdf", "application/pdf", pdf("")) }), 422, "a PDF without text is refused");
+    assert.equal(await send({ text: "", file: file("archive.zip", "application/zip", Buffer.from("PK\x03\x04 zipped")) }), 415);
+
+    const states = await follow(server.base, id, () => true);
+    assert.deepEqual(
+      states.at(-1)!.messages.filter((m) => m.role === "user").map(({ text, file }) => ({ text, file })),
+      [{ text: "what does it say?", file: "notes.txt" }, { text: "", file: "report.pdf" }, { text: "and this?", file: "photo.jpg" }],
+      "the transcript keeps the caption and the file's name, not its content",
+    );
+    // Finrod's answers repeat the files here, as the stub repeats every question; only the user's own words would be theirs.
+    assert.doesNotMatch(String(await send({ text: "search: secret-file-words secret-pdf-words" })), / user\] /, "no message of the user holds a file's words");
+    for (const words of ["secret-file-words", "secret-pdf-words"]) assert.ok(!server.output().includes(words), `the log contains "${words}"`);
+  } finally {
+    await server.kill();
+  }
+});
+
+test("past the context cap, older messages leave the model's context, and search still finds them", async () => {
+  const server = await startServer(await newDataDir(), { hang: false, contextTokens: 64_000 });
+  try {
+    const id = ((await (await call(`${server.base}/api/stream`)).json()) as { id: number }).id;
+    let sent = 0;
+    const send = async (text: string, file?: Record<string, unknown>) => {
+      const answers = sent++;
+      const watching = follow(server.base, id, (state) => !state.live.busy && state.messages.filter((m) => m.role === "assistant").length > answers);
+      await post(server.base, `/api/conversations/${id}/messages`, { text, requestId: `cap-request-${sent}`, ...(file ? { file } : {}) });
+      return (await watching).at(-1)!.messages;
+    };
+    const old = (await send("the boat is called old-marker")).find((m) => m.text === "the boat is called old-marker")!;
+    assert.equal((await send("first?")).at(-1)!.text, "First: the boat is called old-marker");
+    // About 25,000 tokens, which the stub's answer repeats: past the 31,232 at which compaction starts for a cap of 64,000.
+    await send("read this", { name: "long.txt", type: "text/plain", data: Buffer.from("word ".repeat(20_000)).toString("base64") });
+    let first = "";
+    for (let tries = 0; tries < 3 && !first.includes("no longer shown"); tries++) first = (await send("first?")).at(-1)!.text;
+    assert.match(first, /^First: The conversation history before this point was compacted[^]*The messages before #\d+ are no longer shown here/);
+
+    assert.match((await send("search: old-marker")).at(-1)!.text, new RegExp(`^Read: \\[#${old.id} .* user\\] the boat is called old-marker`));
+    assert.match((await send(`around: ${old.id}`)).at(-1)!.text, /the boat is called old-marker/);
   } finally {
     await server.kill();
   }

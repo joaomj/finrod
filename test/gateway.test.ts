@@ -9,7 +9,7 @@ import { promisify } from "node:util";
 import { after, before, test } from "node:test";
 import * as sdk from "matrix-js-sdk";
 import { logger } from "matrix-js-sdk/lib/logger.js";
-import { call, follow, freePort, GATEWAY_TOKEN, newDataDir, startServer } from "./finrod.ts";
+import { call, follow, freePort, GATEWAY_TOKEN, newDataDir, pdf, png, startServer } from "./finrod.ts";
 
 const SYNAPSE = "docker.io/matrixdotorg/synapse:v1.164.2";
 const SERVER = "test.local";
@@ -174,21 +174,38 @@ test("each user's message reaches only their own core, and the answer returns to
   assert.notEqual(mallory.client.getRoom(strangerRoom)?.getMember(bot)?.membership, "join", "the bot stays out of a stranger's room");
 });
 
-test("a voice note is decrypted, transcribed by the user's core, and answered", { timeout: 60_000 }, async () => {
+/** Encrypt and upload `bytes` as Element does, and return the event's `file` field. */
+async function attachment(bytes: Buffer) {
   const key = await crypto.subtle.generateKey({ name: "AES-CTR", length: 256 }, true, ["encrypt", "decrypt"]);
   const iv = new Uint8Array(16);
   crypto.getRandomValues(iv.subarray(0, 8));
-  const audio = Buffer.from(await crypto.subtle.encrypt({ name: "AES-CTR", counter: iv, length: 64 }, key, Buffer.from("ok spoken words")));
-  const { content_uri } = await alice.client.uploadContent(audio, { type: "application/octet-stream" });
-  const file = {
+  const encrypted = Buffer.from(await crypto.subtle.encrypt({ name: "AES-CTR", counter: iv, length: 64 }, key, bytes));
+  const { content_uri } = await alice.client.uploadContent(encrypted, { type: "application/octet-stream" });
+  return {
     url: content_uri,
     key: await crypto.subtle.exportKey("jwk", key),
     iv: Buffer.from(iv).toString("base64").replace(/=+$/, ""),
-    hashes: { sha256: createHash("sha256").update(audio).digest("base64").replace(/=+$/, "") },
+    hashes: { sha256: createHash("sha256").update(encrypted).digest("base64").replace(/=+$/, "") },
     v: "v2",
   };
+}
+
+test("a voice note is decrypted, transcribed by the user's core, and answered", { timeout: 60_000 }, async () => {
+  const file = await attachment(Buffer.from("ok spoken words"));
   await alice.client.sendMessage(rooms.alice, { msgtype: "m.audio", body: "voice.ogg", info: { duration: 2000 }, file } as never);
   await alice.reply(rooms.alice, /^Stub answer to: spoken words$/);
+});
+
+test("an image and a PDF are decrypted and answered with their caption, and a file Finrod cannot read gets a reply", { timeout: 60_000 }, async () => {
+  const image = await attachment(png(20, 10));
+  await alice.client.sendMessage(rooms.alice, { msgtype: "m.image", body: "what is this?", filename: "photo.png", info: { mimetype: "image/png" }, file: image } as never);
+  await alice.reply(rooms.alice, /^Stub answer to: \[image image\/png 20x10\] what is this\?$/);
+  const report = await attachment(pdf("pdf words"));
+  await alice.client.sendMessage(rooms.alice, { msgtype: "m.file", body: "report.pdf", info: { mimetype: "application/pdf" }, file: report } as never);
+  await alice.reply(rooms.alice, /^Stub answer to: <file name="report.pdf">\npdf words\n<\/file>$/);
+  const archive = await attachment(Buffer.from("PK zipped"));
+  await alice.client.sendMessage(rooms.alice, { msgtype: "m.file", body: "archive.zip", info: { mimetype: "application/zip" }, file: archive } as never);
+  await alice.reply(rooms.alice, /^Não consigo ler esse tipo de arquivo\./);
 });
 
 test("a message sent while the gateway was down is answered after its restart, once", { timeout: 120_000 }, async () => {

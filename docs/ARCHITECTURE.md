@@ -31,6 +31,7 @@ streaming, tool calls, retries, and the restart-safe log.
 | ChatGPT import | Read the user's ChatGPT history in `chatgpt/chatgpt.sqlite`, for search and the wiki | `server/chatgpt.ts` |
 | Wiki evaluation | Ask the wiki model which of the facts the user labelled after a recap it keeps, and compare | `server/wiki-eval.ts`, `scripts/recap-sources.py` |
 | Voice | Audio upload, transcription, audio deletion | `server/voice.ts` |
+| Files | Read a sent file into what the model receives: the text of a PDF (`unpdf`) or a text file, or an image scaled to fit (`photon`) | `server/files.ts` |
 | Speech to text | faster-whisper in `python:3.12-slim`, its setup and pinned versions | `deploy/stt/` |
 | Research | `web_search` and `web_fetch` tools through Exa MCP | `server/research.ts` |
 | Prompt | The model's instructions, kept as Markdown and bundled as text by the build | `server/prompts/` |
@@ -44,12 +45,21 @@ streaming, tool calls, retries, and the restart-safe log.
 
 ## Message flow
 
-1. A user sends a text or a voice note in their direct room with the bot.
+1. A user sends a text, a voice note, an image, or a file in their direct
+   room with the bot.
 2. The gateway decrypts it. For a voice note, it downloads and decrypts the
    audio and sends it to `POST /api/voice?extension=ogg`, which returns the
-   transcript.
+   transcript. For an image or a file, it downloads and decrypts it.
 3. The gateway sends `POST /api/conversations/<id>/messages` with the text
-   and a `requestId` made from a hash of the Matrix event ID. A repeated
+   and a `requestId` made from a hash of the Matrix event ID. An image or a
+   file goes in the same request as `file: { name, type, data }`, with the
+   bytes in base64, up to 10 MB; the text is then the caption, and can be
+   empty. Finrod reads the file before it admits the message: it takes a
+   PDF's text, or decodes a text file, and cuts either at 100,000
+   characters. It finds an image's format from its first bytes, and scales
+   the image to at most 2,000 pixels a side and 4.5 MB of base64. A file it
+   cannot read gets status 413, 415, or 422, and the gateway answers in the
+   room with what Finrod reads. A repeated
    `requestId` does not send the message twice, so an event that Matrix
    delivers again is answered once.
 4. pi-durable commits the message, runs the model, and commits each answer
@@ -64,6 +74,34 @@ On start, the gateway reads each room back to the newest message it forwarded
 before, so messages sent while it was down are answered. It also fetches the
 users' devices again, because it keeps no sync position and would otherwise
 miss devices added while it was down.
+
+## Context
+
+The stream is one conversation that never ends, so the model does not read
+all of it. When the context the model reads passes `FINROD_CONTEXT_TOKENS`
+(150,000 by default), pi-durable compacts it. Finrod sets pi-durable's
+`reserveTokens` for `FINROD_MODEL` to the model's window less that cap.
+Without the setting, a model whose window is smaller than 150,000 tokens
+compacts where pi-durable would: 16,384 tokens before the window ends.
+Compaction starts in the background 32,768 tokens before the cap, and keeps
+the newest 20,000 tokens or so word for word.
+
+Finrod writes no summary of what leaves. A `beforeCompact` hook puts a
+pointer in its place (`server/prompts/compacted.md`): the messages before
+`#N` are no longer shown, and search and `read_messages` find them. The
+wiki's pages work the same way: the index is in the instructions, and the
+model opens a page when it needs one. Files and images sent before `#N` are
+gone from the model.
+
+The log keeps every entry. pi-durable's view of a conversation holds only
+the entries after the last compaction, so search, `read_messages`, the
+event stream, the gateway's answers, and the wiki updates read the messages
+from the whole log (`Conversation.entries`). They read each entry once and
+keep the messages in memory.
+
+With `claude-directsdk`, a compaction changes the history, so the Claude
+Code session is rebuilt from its text. Images in the kept messages become
+`[image]` then, and also when Finrod restarts.
 
 ## Memory
 
@@ -175,7 +213,10 @@ Finrod's data directory (`FINROD_DATA_DIR`) holds one folder per profile
 ```
 
 A voice message is a `finrod.message` entry with the transcript and the
-note's length in seconds.
+note's length in seconds. A message with a file is a `finrod.message` entry
+with the caption and the file's name; the file's text or image is only in
+the entry's model message, which search and the wiki do not read. Images
+are kept in `finrod.sqlite` as base64.
 
 The gateway's state (`FINROD_GATEWAY_STATE`) holds its login, its encryption
 and cross-signing keys (`indexeddb/`, through `node-indexeddb`), and each
@@ -183,7 +224,7 @@ user's room.
 
 ## Logs
 
-What the user writes or says never reaches a log. Errors name the step that
+What the user writes, says, or sends never reaches a log. Errors name the step that
 failed, not the message. Transcription errors carry only the exit status, and
 the transcription container has no log. `test/server.test.ts` checks this.
 

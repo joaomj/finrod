@@ -8,13 +8,21 @@
 // "note <page>: X" writes X to that page, "unsourced <page>: X" writes X without its source, which Finrod must
 // refuse, and "cite <sources> <page>: X" writes X to that page citing <sources> instead of the message itself. Memories from before the wiki go to the core page. A cleanup removes the core facts that start with "stale:".
 // FINROD_STUB_HANG=1 makes an answer stop after its first words and never finish, as when the process dies mid-answer.
-// "fetch: <url>" makes it call web_fetch. A request that does not demand zero data retention and no data collection is
+// "fetch: <url>" makes it call web_fetch. "first?" answers with the start of the first user message the model was given,
+// which shows what compaction left. Each answer reports as many tokens as a quarter of the characters of the request and of the answer. A request that does not demand zero data retention and no data collection is
 // refused, and so is one without the canary in its instructions when FINROD_CANARY_FILE is set.
 import { readFileSync } from "node:fs";
 
 const encoder = new TextEncoder();
 const canary = process.env.FINROD_CANARY_FILE ? readFileSync(process.env.FINROD_CANARY_FILE, "utf8").trim() : undefined;
-const text = (content) => (typeof content === "string" ? content : content.map((part) => part.text ?? "").join(" "));
+/** A message's text; an image shows as [image <type> <width>x<height>], the size read from a PNG's header. */
+const text = (content) => (typeof content === "string" ? content : content.map((part) => part.text ?? image(part.image_url?.url ?? "")).join(" "));
+function image(url) {
+  const [, type, data] = /^data:([^;]+);base64,(.*)$/.exec(url) ?? [];
+  const bytes = Buffer.from(data ?? "", "base64");
+  const size = type === "image/png" ? ` ${bytes.readUInt32BE(16)}x${bytes.readUInt32BE(20)}` : "";
+  return `[image ${type}${size}]`;
+}
 
 /** The tool calls of a wiki update, from its input. */
 function wikiEdits(input, model) {
@@ -97,12 +105,14 @@ globalThis.fetch = async (input, init) => {
       if (updating) return answer("Done.");
       if (last.role === "tool") return answer(`Read: ${text(last.content)}`);
       if (asked === "which model?") return answer(`Model ${request.model}`);
+      if (asked === "first?") return answer(`First: ${text(request.messages.find((message) => message.role === "user").content).slice(0, 300)}`);
       send(chunk({ role: "assistant", content: "Stub answer" }));
       if (process.env.FINROD_STUB_HANG === "1") return;
       await sleep(300);
-      send(chunk({ content: ` to: ${asked}${known.length ? ` (knows: ${known.join("; ")})` : ""}` }));
+      const rest = ` to: ${asked}${known.length ? ` (knows: ${known.join("; ")})` : ""}`;
+      send(chunk({ content: rest }));
       send(chunk({}, "stop"));
-      send(`data: ${JSON.stringify({ id: "stub", object: "chat.completion.chunk", created: 0, model: request.model, choices: [], usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 } })}\n\n`);
+      send(`data: ${JSON.stringify({ id: "stub", object: "chat.completion.chunk", created: 0, model: request.model, choices: [], usage: { prompt_tokens: Math.ceil(init.body.length / 4), completion_tokens: Math.ceil(rest.length / 4), total_tokens: Math.ceil((init.body.length + rest.length) / 4) } })}\n\n`);
       send("data: [DONE]\n\n");
       controller.close();
     },

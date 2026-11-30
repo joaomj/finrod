@@ -1,0 +1,1 @@
+The messages before #{{first}} are no longer shown here. To recall something from them, call search, and read_messages to see what was said around a result. Files and images sent before #{{first}} are gone; if you need one, ask the user to send it again.

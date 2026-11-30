@@ -17,10 +17,12 @@
     "@earendil-works/pi-ai": "1.4.0",
     "@earendil-works/pi-durable": "1.4.0",
     "@earendil-works/pi-mcp": "1.4.0",
+    "@silvia-odwyer/photon-node": "0.3.4",
     "markdown-it": "15.0.3",
     "matrix-js-sdk": "45.0.0",
     "node-indexeddb": "6.0.3",
-    "pi-claude-directsdk": "1.0.2"
+    "pi-claude-directsdk": "1.0.2",
+    "unpdf": "2.2.3"
   },
   "devDependencies": {
     "@types/markdown-it": "14.2.0",

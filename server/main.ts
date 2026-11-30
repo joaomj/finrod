@@ -1,11 +1,14 @@
 import type { ConversationView } from "@earendil-works/pi-durable";
 import { createHash, timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { Chat, liveOf, messagesOf, NOTICE_KIND } from "./chat.js";
+import { Chat, liveOf, NOTICE_KIND, type SentFile } from "./chat.js";
 import { loadConfig } from "./config.js";
+import { fileContent, FileError, MAX_FILE_BYTES } from "./files.js";
 import { MAX_AUDIO_BYTES, VoiceError } from "./voice.js";
 
 const MAX_BODY_BYTES = 64 * 1024;
+/** A message with a file carries it as base64, which is a third larger. */
+const MAX_MESSAGE_BYTES = MAX_BODY_BYTES + Math.ceil(MAX_FILE_BYTES / 3) * 4;
 const MAX_MESSAGE_CHARS = 32_000;
 
 const config = loadConfig(process.env);
@@ -34,9 +37,9 @@ async function readBody(request: IncomingMessage, limit: number, tooLarge: strin
   return Buffer.concat(chunks);
 }
 
-async function readJson(request: IncomingMessage): Promise<Record<string, unknown>> {
+async function readJson(request: IncomingMessage, limit = MAX_BODY_BYTES): Promise<Record<string, unknown>> {
   try {
-    const value: unknown = JSON.parse((await readBody(request, MAX_BODY_BYTES, "Request body is too large.")).toString("utf8"));
+    const value: unknown = JSON.parse((await readBody(request, limit, "Request body is too large.")).toString("utf8"));
     if (value && typeof value === "object" && !Array.isArray(value)) return value as Record<string, unknown>;
   } catch {}
   throw new HttpError(400, "Request body must be a JSON object.");
@@ -61,8 +64,9 @@ async function events(request: IncomingMessage, response: ServerResponse, id: nu
   });
   let lastMessages = "";
   let lastLive = "";
-  const publish = (view: ConversationView) => {
-    const messages = JSON.stringify(messagesOf(view));
+  // The view holds only what the model still sees, so the messages come from the whole log.
+  const publish = async (view: ConversationView) => {
+    const messages = JSON.stringify(await chat.threads.messages(id));
     const live = JSON.stringify(liveOf(view));
     if (messages !== lastMessages) response.write(`event: messages\ndata: ${messages}\n\n`);
     if (live !== lastLive) response.write(`event: live\ndata: ${live}\n\n`);
@@ -81,13 +85,26 @@ async function events(request: IncomingMessage, response: ServerResponse, id: nu
   });
 }
 
-/** The text and request ID of a message or notice; a repeated request ID is sent once. */
-function message(body: Record<string, unknown>): { text: string; requestId: string } {
+/** The text and request ID of a message or notice; a repeated request ID is sent once. Text may be empty only beside a file. */
+function message(body: Record<string, unknown>, withFile = false): { text: string; requestId: string } {
   const text = typeof body.text === "string" ? body.text.trim() : "";
   const requestId = typeof body.requestId === "string" ? body.requestId : "";
-  if (!text || text.length > MAX_MESSAGE_CHARS) throw new HttpError(400, `Message must have 1 to ${MAX_MESSAGE_CHARS} characters.`);
+  if ((!text && !withFile) || text.length > MAX_MESSAGE_CHARS) throw new HttpError(400, `Message must have 1 to ${MAX_MESSAGE_CHARS} characters.`);
   if (!/^[A-Za-z0-9-]{8,64}$/.test(requestId)) throw new HttpError(400, "requestId must be 8-64 letters, digits, or hyphens.");
   return { text, requestId };
+}
+
+/** A file sent with a message, as `{ name, type, data }` with the bytes in base64, read into what the model receives. */
+async function sentFile(value: unknown): Promise<SentFile> {
+  const { name, type, data } = (value ?? {}) as Record<string, unknown>;
+  if (typeof name !== "string" || name.length > 255 || typeof type !== "string" || typeof data !== "string") {
+    throw new HttpError(400, "file must have a name of up to 255 characters, a type, and base64 data.");
+  }
+  const bytes = Buffer.from(data, "base64");
+  if (bytes.length > MAX_FILE_BYTES) throw new HttpError(413, `The file is larger than ${MAX_FILE_BYTES / 1024 / 1024} MB.`);
+  const content = await fileContent(name, type, bytes);
+  if (content.type === "image" && !chat.readsImages) throw new HttpError(415, `FINROD_MODEL "${config.model}" does not read images.`);
+  return { name, content };
 }
 
 async function api(request: IncomingMessage, response: ServerResponse, path: string) {
@@ -122,10 +139,11 @@ async function api(request: IncomingMessage, response: ServerResponse, path: str
   const id = Number(match[1]);
   if (match[2] === "events" && request.method === "GET") return events(request, response, id);
   if (match[2] === "messages" && request.method === "POST") {
-    const body = await readJson(request);
-    const { text, requestId } = message(body);
-    const voiceSeconds = typeof body.voice === "number" && body.voice >= 0 ? Math.round(body.voice) : undefined;
-    if (!(await chat.threads.send(id, text, requestId, voiceSeconds))) throw new HttpError(404, "Conversation not found.");
+    const body = await readJson(request, MAX_MESSAGE_BYTES);
+    const { text, requestId } = message(body, body.file !== undefined);
+    const voice = typeof body.voice === "number" && body.voice >= 0 ? Math.round(body.voice) : undefined;
+    const file = body.file === undefined ? undefined : await sentFile(body.file);
+    if (!(await chat.threads.send(id, text, requestId, { voice, file }))) throw new HttpError(404, "Conversation not found.");
     return json(response, 202, {});
   }
   throw new HttpError(405, "Method not allowed.");
@@ -137,7 +155,7 @@ const server = createServer(async (request, response) => {
     if (!path.startsWith("/api/")) throw new HttpError(404, "Not found.");
     await api(request, response, path);
   } catch (error) {
-    if (error instanceof HttpError || error instanceof VoiceError) return json(response, error.status, { error: error.message });
+    if (error instanceof HttpError || error instanceof VoiceError || error instanceof FileError) return json(response, error.status, { error: error.message });
     // The path and the error can carry request text; line breaks in them could forge another log entry.
     const detail = error instanceof Error ? (error.stack ?? error.message) : String(error);
     console.error(`${request.method} ${path} failed: ${detail}`.replace(/\n/g, "").replace(/\r/g, ""));

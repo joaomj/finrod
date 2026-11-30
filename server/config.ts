@@ -11,6 +11,8 @@ export type Config = {
   readonly model: string;
   /** The model that updates the wiki, from the same provider; updates run offline, so it can be slower and stronger. */
   readonly wikiModel: string;
+  /** The most tokens of conversation the chat model reads; older messages leave its context, and it searches them. */
+  readonly contextTokens?: number;
   /** Script that prints the transcript of the audio file it is given; voice is off without it. */
   readonly transcribeCommand?: string;
   /** Secret the Matrix gateway, Finrod's only client, sends with every request. */
@@ -25,6 +27,9 @@ export type Config = {
   readonly canary?: Canary;
 };
 
+const MIN_CONTEXT_TOKENS = 64_000;
+/** FINROD_CONTEXT_TOKENS when it is not set; a model with a smaller window compacts where pi-durable would. */
+export const DEFAULT_CONTEXT_TOKENS = 150_000;
 export const PROVIDERS = ["openrouter", "claude-directsdk"] as const;
 export type Provider = (typeof PROVIDERS)[number];
 
@@ -65,6 +70,11 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
   if (!Number.isInteger(idleSeconds) || idleSeconds < 1) {
     throw new Error(`FINROD_WIKI_IDLE_SECONDS must be a whole number of seconds, at least 1; got "${env.FINROD_WIKI_IDLE_SECONDS}".`);
   }
+  const contextTokens = env.FINROD_CONTEXT_TOKENS === undefined ? undefined : Number(env.FINROD_CONTEXT_TOKENS);
+  // Compaction keeps the newest 20,000 tokens and starts 32,768 tokens early, so a smaller cap would compact at every message.
+  if (contextTokens !== undefined && (!Number.isInteger(contextTokens) || contextTokens < MIN_CONTEXT_TOKENS)) {
+    throw new Error(`FINROD_CONTEXT_TOKENS must be a whole number of tokens, at least ${MIN_CONTEXT_TOKENS}; got "${env.FINROD_CONTEXT_TOKENS}".`);
+  }
   const cleanupSeconds = Number(env.FINROD_WIKI_CLEANUP_SECONDS ?? String(7 * 24 * 3600));
   if (!Number.isInteger(cleanupSeconds) || cleanupSeconds < 1) {
     throw new Error(`FINROD_WIKI_CLEANUP_SECONDS must be a whole number of seconds, at least 1; got "${env.FINROD_WIKI_CLEANUP_SECONDS}".`);
@@ -87,6 +97,7 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
     port,
     model,
     wikiModel: env.FINROD_WIKI_MODEL ?? (provider === "openrouter" ? model : "opus"),
+    ...(contextTokens === undefined ? {} : { contextTokens }),
     dreamIdleMs: idleSeconds * 1000,
     cleanupMs: cleanupSeconds * 1000,
     memoryPassphrase,

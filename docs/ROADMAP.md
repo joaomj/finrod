@@ -23,11 +23,12 @@ have been tested.
 
 ## Medium term
 
-### Files
+### Scanned PDFs
 
-Accept files sent in Element: PDF and plain text first. Finrod reads
-them in the conversation, and the memory wiki can ingest them as raw
-sources.
+Finrod reads the text of a PDF, so a scan has nothing to read. Two ways
+to read scans: send the PDF to the model as a document, which needs a
+document block in pi-ai and pi-claude-directsdk, or send its pages as
+images, which costs more tokens.
 
 ### Image generation
 

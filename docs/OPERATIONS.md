@@ -39,6 +39,7 @@ is wrong. The error names the setting and how to fix it.
 | `FINROD_WIKI_CLEANUP_SECONDS` | No | `604800` (7 days) | How often Finrod checks the whole wiki against its sources, merges, and prunes. A cleanup also waits for a quiet chat |
 | `FINROD_WIKI_IDLE_SECONDS` | No | `1800` | How long the chat stays quiet before Finrod updates the wiki from it |
 | `FINROD_MODEL` | No | `deepseek/deepseek-v4.1-flash-1017`, or `sonnet` with `claude-directsdk` | Model ID in the provider's catalog |
+| `FINROD_CONTEXT_TOKENS` | No | `150000`; for a model with a smaller window, pi-durable's own limit | Most tokens of conversation the chat model reads, at least 64,000 and at most the model's window. Older messages leave its context, and it finds them with search; see [Architecture](ARCHITECTURE.md#context) |
 | `FINROD_PORT` | No | `8787` | Port on `127.0.0.1` |
 | `FINROD_DATA_DIR` | No | `.finrod` | Data directory; the service sets it |
 | `FINROD_PROFILE` | No | `default` | Profile name: lowercase letters, digits, hyphens |
@@ -520,8 +521,8 @@ PC to reach `matrix.org`; they carry only event IDs.
 
 The gateway is signed in as `finrod`. It joins a direct room only when a
 known user invites it, and answers only in a room with exactly that user and
-the bot. It sends text and voice notes to the user's Finrod; other files
-get a reply that only text and voice work.
+the bot. It sends text, voice notes, images, PDF files, and text files to
+the user's Finrod; other files get a reply that lists what Finrod reads.
 
 Settings, in `~/.local/share/finrod/gateway.env`, mode `0600`:
 
@@ -578,6 +579,9 @@ rooms are stored encrypted. A restore of Matrix has not been tested.
 - **Research rate limit:** Exa's free tier limits searches; wait and ask again.
 - **Voice note answered with an error:** run the transcribe command by hand on an
   audio file in `~/.local/share/finrod/` to see its output. Finrod does not log it.
+- **File answered with "Não consegui ler esse arquivo":** the PDF has no
+  text, as a scan does, or the image or PDF is damaged. Finrod reads the text
+  of a PDF, not its pictures.
 - **Gateway does not answer:** run `journalctl --user -u finrod-gateway.service`.
 - **Storage failure:** Finrod exits so systemd restarts it. Check disk space
   and the journal.

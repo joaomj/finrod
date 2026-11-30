@@ -4,6 +4,15 @@ This file records user-facing changes.
 
 ## [Unreleased]
 
+### Added
+
+- Finrod reads the images, PDF files, and text files you send in Element, with your caption. It reads the text of a PDF on the server, so a scanned PDF without text gets a reply that it cannot be read yet. Large photos are scaled down to 2,000 pixels a side before the model sees them. Files stay out of memory: search and the wiki see only your caption and the file's name.
+- The conversation the chat model reads stops at 150,000 tokens, set by `FINROD_CONTEXT_TOKENS`. Older messages leave the model's context without a summary, and the model searches them when it needs them. Files and images sent before then are gone from it, so it asks you to send one again.
+
+### Fixed
+
+- Search, `read_messages`, and the wiki's source check read the whole conversation log. Before, they read only what the model still saw, so they would have lost older messages once the conversation was compacted.
+
 ## [0.15.0] - 2026-11-28
 
 ### Changed

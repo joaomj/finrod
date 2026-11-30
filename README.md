@@ -14,7 +14,13 @@ the assistant belongs to a vendor.
 
 - Answers text messages and voice notes in an encrypted direct chat in
   Element. Voice notes are transcribed on the server.
+- Reads the images, PDF files, and text files you send, with your caption.
+  The text of a PDF is read on the server; a scanned PDF without text cannot
+  be read yet. Files are not kept in memory: search and the notes see only
+  your caption.
 - Web research through Exa's free tier.
+- Keeps the conversation the model reads to 150,000 tokens. Older messages
+  leave it, and Finrod searches them when it needs them.
 - Remembers by searching everything you said before, and keeps a wiki of
   notes about you: after the chat has been quiet for half an hour, Finrod
   updates its notes about you, each fact with the message it came from. Once a

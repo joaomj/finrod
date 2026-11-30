@@ -1,24 +1,31 @@
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
-import type { AssistantMessage, UserMessage } from "@earendil-works/pi-ai";
+import type { AssistantMessage, ImageContent, TextContent, UserMessage } from "@earendil-works/pi-ai";
 import { createModels, type Models } from "@earendil-works/pi-ai/models";
 import { openrouterProvider } from "@earendil-works/pi-ai/providers/openrouter";
 import { createDirectSdkProvider } from "pi-claude-directsdk/src/provider.js";
 import { closeAllSessions } from "pi-claude-directsdk/src/sdk/stream.js";
 import {
+  CompactionTask,
   createRegistry,
   defineDoc,
+  defineExtension,
   Harness,
+  hook,
+  type Conversation,
   type ConversationId,
   type ConversationView,
+  type Cursor,
+  type EntryId,
+  type EntryRecord,
   type HarnessSettings,
   type LiveState,
   type Registry,
 } from "@earendil-works/pi-durable";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { withCanary, type Canary } from "./canary.js";
-import type { Config } from "./config.js";
+import { DEFAULT_CONTEXT_TOKENS, type Config } from "./config.js";
 import { ChatGPT } from "./chatgpt.js";
 import { clock } from "./clock.js";
 import { Dreaming, RECAP_KIND } from "./dream.js";
@@ -27,6 +34,7 @@ import { research } from "./research.js";
 import { Search, searching } from "./search.js";
 import { Voice } from "./voice.js";
 import { Wiki, wikiTools } from "./wiki.js";
+import compactedPrompt from "./prompts/compacted.md";
 import finrodPrompt from "./prompts/finrod.md";
 import wikiPrompt from "./prompts/wiki.md";
 
@@ -80,10 +88,23 @@ export type ChatMessage = {
   recap?: true;
   /** Seconds of speech a spoken message was transcribed from. */
   voice?: number;
+  /** Name of the file sent with the message; only the model reads its content, so search and the wiki never see it. */
+  file?: string;
 };
 /** Kind of an input that carries more than its text, such as the length of the voice note it came from. */
 const MESSAGE_KIND = "finrod.message";
-type MessageData = { text: string; voice?: number };
+type MessageData = { text: string; voice?: number; file?: string };
+/** A file as the model reads it: its text, or the image. */
+export type SentFile = { name: string; content: TextContent | ImageContent };
+
+/**
+ * Once the chat's context passes FINROD_CONTEXT_TOKENS, the older messages leave it. In their place the model gets a
+ * pointer, not a summary: it finds what it needs with search, as it does with the wiki's pages.
+ */
+const compaction = defineExtension({
+  name: "compaction",
+  hooks: [hook(CompactionTask, { beforeCompact: ({ firstKept }) => ({ summary: compactedPrompt.trim().replaceAll("{{first}}", String(firstKept)) }) })],
+});
 /** Kind of a message from the server itself, such as a failed backup, that reaches the user as an answer. */
 export const NOTICE_KIND = "finrod.notice";
 const NO_USAGE = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } };
@@ -107,6 +128,7 @@ export class Threads {
   ) {}
 
   private creating: Promise<number> | undefined;
+  private readonly histories = new Map<number, History>();
 
   static async open(open: ThreadsOpen): Promise<Threads> {
     const harness = await Harness.open(open.storage, { models: open.models, registry: open.registry, settings: open.settings }, context);
@@ -153,7 +175,7 @@ export class Threads {
    * and the wiki's index reach the model through its instructions. A conversation keeps the model it was created with, so a
    * changed `FINROD_PROVIDER` or `FINROD_MODEL` is written to it here.
    */
-  async send(id: number, text: string, requestId: string, voice?: number): Promise<boolean> {
+  async send(id: number, text: string, requestId: string, extra: { voice?: number | undefined; file?: SentFile | undefined } = {}): Promise<boolean> {
     const conversation = await this.harness.conversation(id as ConversationId, context);
     if (!conversation) return false;
     const instructions = await this.instructions();
@@ -162,11 +184,11 @@ export class Threads {
     if (!sameModel || agent.instructions !== instructions) {
       await conversation.configure({ model: this.model, instructions }, context);
     }
-    const draft =
-      voice === undefined
-        ? { type: "input" as const, content: text, requestId }
-        : { type: "input" as const, content: text, requestId, entry: { kind: MESSAGE_KIND, data: { text, voice } satisfies MessageData } };
-    await conversation.submit(draft, context);
+    const { voice, file } = extra;
+    const content = file ? [file.content, ...(text ? [{ type: "text" as const, text }] : [])] : text;
+    const data: MessageData = { text, ...(voice === undefined ? {} : { voice }), ...(file ? { file: file.name } : {}) };
+    const entry = voice === undefined && !file ? {} : { entry: { kind: MESSAGE_KIND, data } };
+    await conversation.submit({ type: "input", content, requestId, ...entry }, context);
     return true;
   }
 
@@ -182,32 +204,66 @@ export class Threads {
 
   /** The answers in one conversation after entry `after`, oldest first. */
   async answersAfter(id: number, after: number): Promise<ChatMessage[] | undefined> {
-    const conversation = await this.harness.conversation(id as ConversationId, context);
-    if (!conversation) return undefined;
-    const view = await conversation.viewState(context);
-    const messages = messagesOf(view.value);
-    view.dispose();
-    return messages.filter((message) => message.role === "assistant" && message.id > after);
+    return (await this.messages(id))?.filter((message) => message.role === "assistant" && message.id > after);
   }
 
-  /** Every message of one conversation, and whether Finrod is answering. */
+  /** Every message of one conversation, also those compaction took out of the model's context. */
+  async messages(id: number): Promise<ChatMessage[] | undefined> {
+    const conversation = await this.harness.conversation(id as ConversationId, context);
+    return conversation && this.history(conversation);
+  }
+
+  /** Every message of one conversation, also those compaction took out of the model's context, and whether Finrod is answering. */
   async activity(id: number): Promise<{ messages: ChatMessage[]; busy: boolean }> {
     const conversation = await this.harness.conversation(id as ConversationId, context);
     if (!conversation) throw new Error(`Conversation ${id} is missing.`);
     const view = await conversation.viewState(context);
-    const activity = { messages: messagesOf(view.value), busy: liveOf(view.value).busy };
+    const busy = liveOf(view.value).busy;
     view.dispose();
-    return activity;
+    return { messages: await this.history(conversation), busy };
+  }
+
+  /**
+   * The conversation's messages from its whole log, not the view, which holds only what the model still sees. Entries
+   * never change, so each one is read once and later calls read only the newer ones.
+   */
+  private async history(conversation: Conversation): Promise<ChatMessage[]> {
+    let history = this.histories.get(conversation.id);
+    if (!history) this.histories.set(conversation.id, (history = new History()));
+    const read = history.reading.then(() => history.extend(conversation));
+    history.reading = read.catch(() => {});
+    await read;
+    return [...history.transcript.messages];
   }
 
   /** Follow one conversation; `onView` gets the current view, then every committed change. */
-  async watch(id: number, onView: (view: ConversationView) => void): Promise<(() => Promise<unknown>) | undefined> {
+  async watch(id: number, onView: (view: ConversationView) => Promise<void>): Promise<(() => Promise<unknown>) | undefined> {
     const conversation = await this.harness.conversation(id as ConversationId, context);
     if (!conversation) return undefined;
     const watch = await conversation.watch(context);
-    onView(watch.value);
+    await onView(watch.value);
     watch.start(async (view) => onView(view));
     return () => watch.stop();
+  }
+}
+
+/** The messages of one conversation's log read so far; reads run one at a time. */
+class History {
+  readonly transcript = new Transcript();
+  reading = Promise.resolve();
+  private after = 0;
+
+  async extend(conversation: Conversation) {
+    const query = { minEntryId: (this.after + 1) as EntryId, order: "ascending" as const };
+    for (let cursor: Cursor | undefined; ; ) {
+      const page = await conversation.entries(query, 200, cursor, context);
+      for (const entry of page.items) {
+        this.transcript.add(entry);
+        this.after = entry.id;
+      }
+      if (!page.next) return;
+      cursor = page.next;
+    }
   }
 }
 
@@ -217,6 +273,8 @@ export class Chat {
     readonly threads: Threads,
     readonly wiki: Wiki,
     readonly voice: Voice,
+    /** Whether FINROD_MODEL reads images; without it, an image would reach the model as nothing. */
+    readonly readsImages: boolean,
     private readonly cursorPath: string,
   ) {}
 
@@ -259,6 +317,11 @@ export class Chat {
           `Catalog refresh result: ${JSON.stringify(refresh)}`,
       );
     }
+    const chatModel = models.getModel(config.provider, config.model)!;
+    if (config.contextTokens !== undefined && config.contextTokens > chatModel.contextWindow) {
+      throw new Error(`FINROD_CONTEXT_TOKENS ${config.contextTokens} is more than the ${chatModel.contextWindow} tokens FINROD_MODEL "${config.model}" can read. Set it to ${chatModel.contextWindow} or less.`);
+    }
+    const contextTokens = config.contextTokens ?? (chatModel.contextWindow > DEFAULT_CONTEXT_TOKENS ? DEFAULT_CONTEXT_TOKENS : undefined);
     const dir = join(config.dataDir, "profiles", config.profile);
     await mkdir(dir, { recursive: true, mode: 0o700 });
     // A wrong FINROD_MEMORY_KEY_FILE stops Finrod here, not at the first wiki update.
@@ -276,7 +339,7 @@ export class Chat {
     });
     const search = new Search(join(dir, "search.sqlite"), wiki, async () => (await threads!.activity(await threads!.stream())).messages, chatgpt);
     const recalling = searching(search);
-    const chatting = [research(config.canary), recalling, reading, clock()];
+    const chatting = [research(config.canary), recalling, reading, clock(), compaction];
     for (const extension of [...chatting, editing]) registry.install(extension);
     const model = { provider: config.provider, modelId: config.model };
     threads = await Threads.open({
@@ -284,12 +347,16 @@ export class Chat {
       registry,
       model,
       storage: await openNodeSqliteStorage(join(dir, "finrod.sqlite")),
-      // Only wiki updates may edit the wiki; the chat reads it.
-      settings: { extensions: chatting },
+      // Only wiki updates may edit the wiki; the chat reads it. pi-durable compacts at the model's window less
+      // `reserveTokens`, so this moves that point to FINROD_CONTEXT_TOKENS.
+      settings: {
+        extensions: chatting,
+        ...(contextTokens === undefined ? {} : { compaction: { modelOverrides: { [`${config.provider}/${config.model}`]: { reserveTokens: chatModel.contextWindow - contextTokens } } } }),
+      },
       instructions: () => instructionsFor(wiki, config.canary),
     });
     new Dreaming({ threads, wiki, canary: config.canary, model: { provider: config.provider, modelId: config.wikiModel }, extensions: [recalling, reading, editing], idleMs: config.dreamIdleMs, cleanupMs: config.cleanupMs, profileDir: dir, passphrase: config.memoryPassphrase, chatgpt }).start();
-    return new Chat(threads, wiki, voice, join(dir, "gateway-cursor.json"));
+    return new Chat(threads, wiki, voice, chatModel.input.includes("image"), join(dir, "gateway-cursor.json"));
   }
 
   /** Settles when the store closes; `failed` means the process must restart. */
@@ -326,25 +393,28 @@ function sourcesFrom(text: string): Source[] {
   return sources;
 }
 
-export function messagesOf(view: ConversationView): ChatMessage[] {
+/** The messages of a log, folded from its entries oldest first. */
+class Transcript {
+  readonly messages: ChatMessage[] = [];
   // Sources are attached by Finrod from the tool results, not asked of the model.
-  let found: Source[] = [];
-  const messages: ChatMessage[] = [];
-  for (const entry of view.entries) {
+  private found: Source[] = [];
+
+  add(entry: EntryRecord) {
     const message = entry.model?.[0];
     if (entry.kind === "pi.tool-result" && message?.role === "toolResult" && RESEARCH_TOOLS.has(message.toolName) && !message.isError) {
       const text = message.content.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("\n");
-      found.push(...sourcesFrom(text));
+      this.found.push(...sourcesFrom(text));
     } else if (entry.kind === RECAP_KIND || entry.kind === NOTICE_KIND) {
       const { text, at } = entry.data as { text: string; at: number };
-      messages.push({ id: entry.id, role: "assistant", at, text, ...(entry.kind === RECAP_KIND ? { recap: true as const } : {}) });
+      this.messages.push({ id: entry.id, role: "assistant", at, text, ...(entry.kind === RECAP_KIND ? { recap: true as const } : {}) });
     } else if (entry.kind === MESSAGE_KIND) {
       const data = entry.data as MessageData;
-      found = [];
-      messages.push({ id: entry.id, role: "user", at: message?.timestamp ?? 0, text: data.text, ...(data.voice === undefined ? {} : { voice: data.voice }) });
+      this.found = [];
+      const extra = { ...(data.voice === undefined ? {} : { voice: data.voice }), ...(data.file === undefined ? {} : { file: data.file }) };
+      this.messages.push({ id: entry.id, role: "user", at: message?.timestamp ?? 0, text: data.text, ...extra });
     } else if (entry.kind === "pi.user" && message?.role === "user") {
-      found = [];
-      messages.push({ id: entry.id, role: "user", at: message.timestamp, text: userText(message) });
+      this.found = [];
+      this.messages.push({ id: entry.id, role: "user", at: message.timestamp, text: userText(message) });
     } else if (entry.kind === "pi.assistant" && message?.role === "assistant") {
       // Text written just before a lookup ("Let me check.") is not an answer; the answer follows the tool's result.
       const searching = message.content.some((part) => part.type === "toolCall");
@@ -355,13 +425,12 @@ export function messagesOf(view: ConversationView): ChatMessage[] {
           : message.stopReason === "aborted"
             ? "Interrupted."
             : undefined;
-      if (!text && !error) continue;
-      const sources = answerSources(found);
-      found = [];
-      messages.push({ id: entry.id, role: "assistant", at: message.timestamp, text, ...(error ? { error } : {}), ...(sources.length ? { sources } : {}) });
+      if (!text && !error) return;
+      const sources = answerSources(this.found);
+      this.found = [];
+      this.messages.push({ id: entry.id, role: "assistant", at: message.timestamp, text, ...(error ? { error } : {}), ...(sources.length ? { sources } : {}) });
     }
   }
-  return messages;
 }
 
 export function liveOf(view: ConversationView): LiveStatus {
