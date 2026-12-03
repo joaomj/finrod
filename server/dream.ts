@@ -154,7 +154,7 @@ export class Dreaming {
     const fresh = [...facts].map(([path, all]) => [path, all.filter((fact) => !seen[path]?.includes(fact))] as const).filter(([, added]) => added.length);
     if (fresh.length) {
       const pages = fresh.map(([path, added], n) => [`**${label(n)}. ${path}**`, ...added.map((fact, m) => `- ${label(n)}${m + 1}. ${fact}`)].join("\n"));
-      const text = ["Resumo da semana: o que aprendi sobre você.", ...pages, 'Para corrigir, responda, por exemplo, "remova A2" ou "B1: na verdade é ...".'].join("\n\n");
+      const text = ["This week's recap: what I learned about you.", ...pages, 'To correct one, reply with, for example, "remove A2" or "B1: actually it is ...".'].join("\n\n");
       await threads.note(RECAP_KIND, text, `wiki-recap-${change}`);
     }
     await writeFile(`${seenPath}.tmp`, JSON.stringify(Object.fromEntries(facts)), { mode: 0o600 });

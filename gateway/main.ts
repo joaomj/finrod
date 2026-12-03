@@ -142,12 +142,12 @@ async function transcribe(user: string, content: Record<string, any>): Promise<s
   return String(answer.text ?? "");
 }
 
-const READS = "Eu leio texto, voz, imagens, PDF e arquivos .txt.";
+const READS = "I read text, voice, images, PDFs, and .txt files.";
 /** What the user reads when the core refuses a file, by HTTP status. */
 const UNREADABLE: Record<number, string> = {
-  413: "Esse arquivo é grande demais: o limite é 10 MB.",
-  415: `Não consigo ler esse tipo de arquivo. ${READS}`,
-  422: "Não consegui ler esse arquivo. Um PDF escaneado, sem texto, eu ainda não leio.",
+  413: "That file is too large: the limit is 10 MB.",
+  415: `I can't read that kind of file. ${READS}`,
+  422: "I couldn't read that file. I can't read a scanned PDF without text yet.",
 };
 
 async function forward(user: string, event: InstanceType<typeof sdk.MatrixEvent>) {
@@ -166,7 +166,7 @@ async function forward(user: string, event: InstanceType<typeof sdk.MatrixEvent>
     const data = (await download(content)).toString("base64");
     body = { text: caption, file: { name, type: String(content.info?.mimetype ?? ""), data } };
   } else {
-    await client.sendTextMessage(event.getRoomId()!, `Por enquanto não leio esse tipo de mensagem. ${READS}`);
+    await client.sendTextMessage(event.getRoomId()!, `I can't read that kind of message yet. ${READS}`);
     return;
   }
   const { id } = await core(user, "/api/stream");
@@ -215,7 +215,7 @@ async function deliverMessage(user: string, roomId: string, event: InstanceType<
     } catch (error) {
       if (!(error instanceof CoreDown)) {
         console.error(`Forwarding ${event.getId()} from ${user} failed:`, error instanceof Error ? error.message : error);
-        await client.sendTextMessage(roomId, "Não consegui entregar sua mensagem ao Finrod.");
+        await client.sendTextMessage(roomId, "I couldn't pass your message on to Finrod.");
         return;
       }
       console.error(`Forwarding ${event.getId()} from ${user} failed; retrying in ${delay / 1000} s:`, error.message);
@@ -295,13 +295,13 @@ async function deliver(user: string) {
   const { answers } = (await core(user, "/api/gateway/answers")) as unknown as { answers: Answer[] };
   for (const answer of answers) {
     try {
-      const text = answer.text || `(${answer.error ?? "Sem resposta."})`;
+      const text = answer.text || `(${answer.error ?? "No answer."})`;
       for (const part of parts(text)) await client.sendHtmlMessage(roomId, part, markdown.render(part));
     } catch (error) {
       // An answer Synapse refuses would hold every later answer back, so the user gets a notice in its place.
       if (!refused(error)) throw error;
       console.error(`Synapse refused answer ${answer.id} for ${user}:`, error.message);
-      await client.sendNotice(roomId, `(Não consegui entregar esta resposta: ${error.errcode ?? error.httpStatus}.)`);
+      await client.sendNotice(roomId, `(I couldn't deliver this answer: ${error.errcode ?? error.httpStatus}.)`);
     }
     await core(user, "/api/gateway/answers/ack", { method: "POST", body: JSON.stringify({ id: answer.id }) });
   }

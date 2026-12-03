@@ -4,6 +4,10 @@ This file records user-facing changes.
 
 ## [Unreleased]
 
+### Changed
+
+- Finrod answers in English, also when you write or speak in Portuguese, unless you ask for another language. The weekly recap and the gateway's notices are in English too.
+
 ## [0.16.0] - 2026-12-03
 
 ### Added

@@ -62,7 +62,7 @@ test("Opus turns a conversation into small, sourced pages after it goes quiet, a
     console.log(`Live wiki after one update:\n${Object.entries(pages).map(([name, text]) => `--- ${name}\n${text}`).join("\n")}`);
 
     // The cleanup is due 5 seconds after the first update; its recap numbers the facts.
-    const recap = (await follow(server.base, id, (state) => state.messages.some((m) => m.text.startsWith("Resumo da semana")), 480_000)).at(-1)!.messages.find((m) => m.text.startsWith("Resumo da semana"))!.text;
+    const recap = (await follow(server.base, id, (state) => state.messages.some((m) => m.text.startsWith("This week's recap")), 480_000)).at(-1)!.messages.find((m) => m.text.startsWith("This week's recap"))!.text;
     console.log(`Live recap:\n${recap}`);
     const number = /^- ([A-Z]+\d+)\. .*vegetarian/im.exec(recap)?.[1];
     assert.ok(number, "the recap numbers the diet fact");

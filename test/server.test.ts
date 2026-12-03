@@ -240,9 +240,9 @@ test("a cleanup runs on its own once due, with no new messages, prunes what is n
       ["likes tea", "stale: works at the bakery"],
       "the updates before it took in the messages",
     );
-    const recaps = async (count: number) => (await follow(server.base, id, (state) => state.messages.filter((m) => m.text.startsWith("Resumo da semana")).length >= count)).at(-1)!.messages.filter((m) => m.text.startsWith("Resumo da semana")).map((m) => m.text);
+    const recaps = async (count: number) => (await follow(server.base, id, (state) => state.messages.filter((m) => m.text.startsWith("This week's recap")).length >= count)).at(-1)!.messages.filter((m) => m.text.startsWith("This week's recap")).map((m) => m.text);
     const [first] = await recaps(1);
-    assert.match(first!, /\*\*A\. core\.md\*\*\n- A1\. likes tea\n\nPara corrigir/, "the recap numbers each fact the cleanup kept");
+    assert.match(first!, /\*\*A\. core\.md\*\*\n- A1\. likes tea\n\nTo correct one/, "the recap numbers each fact the cleanup kept");
     assert.doesNotMatch(first!, /bakery/, "and leaves out what it removed");
 
     // The update after the cleanup reads the recap; the correction comes in a later one.
@@ -256,7 +256,7 @@ test("a cleanup runs on its own once due, with no new messages, prunes what is n
     await follow(server.base, id, (state) => !state.live.busy && state.messages.at(-1)!.role === "assistant" && state.messages.at(-2)!.text === "remova A1");
     await post(server.base, `/api/conversations/${id}/messages`, { text: "remember: likes coffee", requestId: "request-0404" });
     const [, second] = await recaps(2);
-    assert.match(second!, /\*\*A\. core\.md\*\*\n- A1\. likes coffee\n\nPara corrigir/, "the next recap holds only what is new since the last");
+    assert.match(second!, /\*\*A\. core\.md\*\*\n- A1\. likes coffee\n\nTo correct one/, "the next recap holds only what is new since the last");
     assert.doesNotMatch(await readFile(join(dir, "profiles", "default", "wiki", "core.md"), "utf8"), /likes tea/, "a later update removes the fact the recap numbered A1");
   } finally {
     await server.kill();

@@ -205,7 +205,7 @@ test("an image and a PDF are decrypted and answered with their caption, and a fi
   await alice.reply(rooms.alice, /^Stub answer to: <file name="report.pdf">\npdf words\n<\/file>$/);
   const archive = await attachment(Buffer.from("PK zipped"));
   await alice.client.sendMessage(rooms.alice, { msgtype: "m.file", body: "archive.zip", info: { mimetype: "application/zip" }, file: archive } as never);
-  await alice.reply(rooms.alice, /^Não consigo ler esse tipo de arquivo\./);
+  await alice.reply(rooms.alice, /^I can't read that kind of file\./);
 });
 
 test("a message sent while the gateway was down is answered after its restart, once", { timeout: 120_000 }, async () => {
@@ -226,7 +226,7 @@ test("a message sent while the core is down waits under a clock and is answered 
   cores.bob = await startServer(bobDir, { hang: false, port });
   await bob.reply(rooms.bob, /^Stub answer to: are you down\?$/);
   await until("the clock to go", () => mark.isRedacted(), 30_000);
-  assert.ok(!bob.texts(rooms.bob).some((text) => text.startsWith("Não consegui")), "no error message while the core is down");
+  assert.ok(!bob.texts(rooms.bob).some((text) => text.startsWith("I couldn't")), "no error message while the core is down");
 });
 
 test("once a third person joins a user's room, the gateway stops forwarding from it", { timeout: 60_000 }, async () => {
