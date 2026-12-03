@@ -48,8 +48,8 @@ export async function freePort(): Promise<number> {
 export async function startServer(dataDir: string, options: { hang: boolean; live?: boolean; model?: string; wikiModel?: string; wikiIdleSeconds?: number; wikiCleanupSeconds?: number; port?: number; canaryFile?: string; contextTokens?: number }) {
   const port = options.port ?? (await freePort());
   const provider = options.live
-    ? { FINROD_PROVIDER: "claude-directsdk", CLAUDE_DIRECTSDK_COMMAND: join(homedir(), ".local", "bin", "claude"), DISABLE_AUTOUPDATER: "1" }
-    : { OPENROUTER_API_KEY: "test-key", FINROD_STUB_HANG: options.hang ? "1" : "0" };
+    ? { FINROD_PROVIDER: "claude-directsdk", FINROD_WIKI_PROVIDER: "claude-directsdk", CLAUDE_DIRECTSDK_COMMAND: join(homedir(), ".local", "bin", "claude"), DISABLE_AUTOUPDATER: "1" }
+    : { FINROD_PROVIDER: "openrouter", FINROD_WIKI_PROVIDER: "openrouter", OPENROUTER_API_KEY: "test-key", FINROD_STUB_HANG: options.hang ? "1" : "0" };
   const child = spawn(process.execPath, [...(options.live ? [] : ["--import", "./test/stub-openrouter.mjs"]), "dist/server/main.js"], {
     env: {
       ...process.env,

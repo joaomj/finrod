@@ -16,11 +16,14 @@ port=${port:-8787}
 # Finrod answers only requests that carry the gateway token. The token stays out of curl's arguments.
 token=$(sed -n 's/^FINROD_GATEWAY_TOKEN=//p' "$ROOT/finrod.env" | tail -1)
 provider=$(sed -n 's/^FINROD_PROVIDER=//p' "$ROOT/finrod.env" | tail -1)
+# The wiki runs on the Claude Code login unless finrod.env says otherwise.
+wiki_provider=$(sed -n 's/^FINROD_WIKI_PROVIDER=//p' "$ROOT/finrod.env" | tail -1)
+wiki_provider=${wiki_provider:-claude-directsdk}
 
 # With claude-directsdk, Finrod runs ~/.local/bin/claude. A release names the Claude Code version it was tested with:
 # install that version if it is missing and point the link at it, so a rollback also goes back to its version.
 use_claude() {
-  [[ $provider == claude-directsdk && -f $1/claude-code-version ]] || return 0
+  [[ ($provider == claude-directsdk || $wiki_provider == claude-directsdk) && -f $1/claude-code-version ]] || return 0
   local version
   version=$(<"$1/claude-code-version")
   local binary=$HOME/.local/share/claude/versions/$version

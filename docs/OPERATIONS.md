@@ -29,16 +29,17 @@ is wrong. The error names the setting and how to fix it.
 
 | Setting | Required | Default | Meaning |
 | --- | --- | --- | --- |
-| `OPENROUTER_API_KEY` | With `openrouter` | None | OpenRouter API key |
-| `FINROD_PROVIDER` | No | `openrouter` | `openrouter`, or `claude-directsdk` to answer through the Claude Code login on the server; see [Claude subscription](#claude-subscription) |
+| `OPENROUTER_API_KEY` | When either provider is `openrouter` | None | OpenRouter API key. Each request asks for at most 32,000 output tokens, so a key with a spend limit works |
+| `FINROD_PROVIDER` | No | `openrouter` | Where the chat's answers come from: `openrouter`, or `claude-directsdk` for the Claude Code login on the server; see [Claude subscription](#claude-subscription) |
+| `FINROD_WIKI_PROVIDER` | No | `claude-directsdk` | Where wiki updates and cleanups run: `openrouter` or `claude-directsdk` |
 | `FINROD_GATEWAY_TOKEN` | Yes | None | Secret the gateway sends with every request, at least 32 characters. Create it with `openssl rand -hex 32` |
 | `FINROD_TRANSCRIBE_COMMAND` | For voice | None | Executable that gets `AUDIO` and prints `{"duration", "segments": [{"start", "end", "text"}]}`. On the server: `/home/joao/.local/share/finrod/current/deploy/stt/transcribe`; see [Voice](#voice) |
 | `FINROD_CANARY_FILE` | No | None | File with canary tokens, such as a Canarytokens URL or AWS key. Finrod adds its text to every model's instructions, so an alert from a token reports a leaked prompt; see [Canary](#canary) |
 | `FINROD_MEMORY_KEY_FILE` | Yes | None | File with the passphrase, at least 16 characters, of `memories.enc`, the memories approved before the wiki. Finrod moves them into the wiki once and renames the file `memories.enc.imported`. `finrod.service` sets it; see [Encrypted data](#encrypted-data) |
-| `FINROD_WIKI_MODEL` | No | `opus` with `claude-directsdk`, otherwise `FINROD_MODEL` | Model ID, from the same provider, that updates the wiki. Updates run after the conversation, so a slower, stronger model costs no wait |
+| `FINROD_WIKI_MODEL` | No | `opus` with `claude-directsdk`, `deepseek/deepseek-v4.1-flash-1017` with `openrouter` | Model ID, from `FINROD_WIKI_PROVIDER`, that updates the wiki. Updates run after the conversation, so a slower, stronger model costs no wait |
 | `FINROD_WIKI_CLEANUP_SECONDS` | No | `604800` (7 days) | How often Finrod checks the whole wiki against its sources, merges, and prunes. A cleanup also waits for a quiet chat |
 | `FINROD_WIKI_IDLE_SECONDS` | No | `1800` | How long the chat stays quiet before Finrod updates the wiki from it |
-| `FINROD_MODEL` | No | `deepseek/deepseek-v4.1-flash-1017`, or `sonnet` with `claude-directsdk` | Model ID in the provider's catalog |
+| `FINROD_MODEL` | No | `deepseek/deepseek-v4.1-flash-1017` with `openrouter`, `sonnet` with `claude-directsdk` | Model ID of the chat, in the catalog of `FINROD_PROVIDER` |
 | `FINROD_CONTEXT_TOKENS` | No | `150000`; for a model with a smaller window, pi-durable's own limit | Most tokens of conversation the chat model reads, at least 64,000 and at most the model's window. Older messages leave its context, and it finds them with search; see [Architecture](ARCHITECTURE.md#context) |
 | `FINROD_PORT` | No | `8787` | Port on `127.0.0.1` |
 | `FINROD_DATA_DIR` | No | `.finrod` | Data directory; the service sets it |
@@ -184,10 +185,11 @@ To check by hand, run the command on an audio file inside
 
 ## Claude subscription
 
-With `FINROD_PROVIDER=claude-directsdk`, Finrod answers through the Claude
-Code executable and its login on the server, on the paid Claude plan,
-instead of through OpenRouter. One `claude` process serves each
-conversation. Research still uses Exa.
+Wiki updates run through the Claude Code executable and its login on the
+server, on the paid Claude plan, unless `FINROD_WIKI_PROVIDER=openrouter`.
+With `FINROD_PROVIDER=claude-directsdk`, the chat does too, instead of
+OpenRouter. One `claude` process serves each conversation. Research still
+uses Exa.
 
 Claude Code is pinned, because the Agent SDK inside Finrod reads Claude
 Code's messages and a new version can change them. The file
@@ -217,7 +219,8 @@ itself.
 
    The login is in `~/.claude/.credentials.json`, mode `0600`. Claude Code
    renews it while Finrod uses it.
-4. Add to `finrod.env`:
+4. Add to `finrod.env` (`FINROD_PROVIDER` only to move the chat to Claude
+   as well):
 
    ```sh
    FINROD_PROVIDER=claude-directsdk
@@ -228,10 +231,11 @@ itself.
 5. Run `systemctl --user restart finrod.service`.
 
 Success: `journalctl --user -u finrod.service` shows
-`Finrod listening on ... (profile default, model sonnet)`, and Finrod
-answers in Element.
+`Finrod listening on ... (profile default, chat claude-directsdk/sonnet, wiki claude-directsdk/opus)`,
+and Finrod answers in Element.
 
-To go back to OpenRouter, remove `FINROD_PROVIDER` and restart Finrod.
+To move the chat back to OpenRouter, remove `FINROD_PROVIDER` and restart
+Finrod.
 
 ### Update Claude Code
 

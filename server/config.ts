@@ -6,10 +6,11 @@ export type Config = {
   readonly port: number;
   readonly dataDir: string;
   readonly profile: string;
-  /** Where answers come from: OpenRouter, or the Claude Code login through pi-claude-directsdk. */
+  /** Where the chat's answers come from: OpenRouter, or the Claude Code login through pi-claude-directsdk. */
   readonly provider: Provider;
   readonly model: string;
-  /** The model that updates the wiki, from the same provider; updates run offline, so it can be slower and stronger. */
+  /** Where wiki updates and cleanups run; they are offline, so they can use a slower, stronger model than the chat. */
+  readonly wikiProvider: Provider;
   readonly wikiModel: string;
   /** The most tokens of conversation the chat model reads; older messages leave its context, and it searches them. */
   readonly contextTokens?: number;
@@ -43,7 +44,11 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
   if (!PROVIDERS.includes(provider)) {
     throw new Error(`FINROD_PROVIDER must be one of ${PROVIDERS.join(", ")}; got "${env.FINROD_PROVIDER}".`);
   }
-  if (provider === "openrouter" && !env.OPENROUTER_API_KEY) {
+  const wikiProvider = (env.FINROD_WIKI_PROVIDER ?? "claude-directsdk") as Provider;
+  if (!PROVIDERS.includes(wikiProvider)) {
+    throw new Error(`FINROD_WIKI_PROVIDER must be one of ${PROVIDERS.join(", ")}; got "${env.FINROD_WIKI_PROVIDER}".`);
+  }
+  if ((provider === "openrouter" || wikiProvider === "openrouter") && !env.OPENROUTER_API_KEY) {
     throw new Error("OPENROUTER_API_KEY is not set. Provide the OpenRouter API key in the service environment.");
   }
   const profile = env.FINROD_PROFILE ?? "default";
@@ -92,11 +97,11 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
       throw new Error(`FINROD_CANARY_FILE "${env.FINROD_CANARY_FILE}" must hold a canary token of at least 16 characters with a digit, such as a Canarytokens URL or AWS key.`);
     }
   }
-  const model = env.FINROD_MODEL ?? (provider === "openrouter" ? "deepseek/deepseek-v4.1-flash-1017" : "sonnet");
   return {
     port,
-    model,
-    wikiModel: env.FINROD_WIKI_MODEL ?? (provider === "openrouter" ? model : "opus"),
+    model: env.FINROD_MODEL ?? (provider === "openrouter" ? "deepseek/deepseek-v4.1-flash-1017" : "sonnet"),
+    wikiProvider,
+    wikiModel: env.FINROD_WIKI_MODEL ?? (wikiProvider === "openrouter" ? "deepseek/deepseek-v4.1-flash-1017" : "opus"),
     ...(contextTokens === undefined ? {} : { contextTokens }),
     dreamIdleMs: idleSeconds * 1000,
     cleanupMs: cleanupSeconds * 1000,

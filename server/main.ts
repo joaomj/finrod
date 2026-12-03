@@ -165,7 +165,7 @@ const server = createServer(async (request, response) => {
 });
 
 server.listen(config.port, "127.0.0.1", () => {
-  console.log(`Finrod listening on http://127.0.0.1:${config.port} (profile ${config.profile}, model ${config.model})`);
+  console.log(`Finrod listening on http://127.0.0.1:${config.port} (profile ${config.profile}, chat ${config.provider}/${config.model}, wiki ${config.wikiProvider}/${config.wikiModel})`);
 });
 
 for (const signal of ["SIGINT", "SIGTERM"] as const) {

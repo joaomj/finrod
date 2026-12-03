@@ -45,15 +45,21 @@ async function instructionsFor(wiki: Wiki, canary: Canary | undefined): Promise<
   return withCanary(`${finrodPrompt.trim()}\n\n${notes}`, canary);
 }
 
+/** Enough for a long answer with its reasoning. */
+const MAX_OUTPUT_TOKENS = 32_000;
+
 /**
  * OpenRouter, with every request routed only to endpoints that retain no prompts and do not collect data. The account's
- * privacy settings apply as well; these hold even if the account's are loosened.
+ * privacy settings apply as well; these hold even if the account's are loosened. Each request asks for at most
+ * MAX_OUTPUT_TOKENS: left unset, pi-ai asks for the model's whole output limit (393,216 tokens for DeepSeek V4.1 Flash),
+ * and OpenRouter refuses that up front on a key with a spend limit.
  */
 function privateOpenRouter(): ReturnType<typeof openrouterProvider> {
   const openrouter = openrouterProvider();
-  const restrict = <T extends { onPayload?: (payload: unknown, model: never) => unknown }>(options: T | undefined): T =>
+  const restrict = <T extends { maxTokens?: number; onPayload?: (payload: unknown, model: never) => unknown }>(options: T | undefined): T =>
     ({
       ...options,
+      maxTokens: Math.min(options?.maxTokens ?? MAX_OUTPUT_TOKENS, MAX_OUTPUT_TOKENS),
       onPayload: async (payload: unknown, model: never) => {
         const body = ((await options?.onPayload?.(payload, model)) ?? payload) as { provider?: object };
         return { ...body, provider: { ...body.provider, zdr: true, data_collection: "deny" } };
@@ -305,15 +311,16 @@ export class Chat {
 
   static async open(config: Config): Promise<Chat> {
     const models = createModels();
-    models.setProvider(
-      config.provider === "openrouter" ? privateOpenRouter() : createDirectSdkProvider((message) => console.error(message)),
-    );
-    const refresh = await models.refresh({ providers: [config.provider] });
-    for (const [setting, id] of [["FINROD_MODEL", config.model], ["FINROD_WIKI_MODEL", config.wikiModel]] as const) {
-      if (models.getModel(config.provider, id)) continue;
-      const ids = models.getModels(config.provider).slice(0, 20).map((model) => model.id);
+    const providers = [...new Set([config.provider, config.wikiProvider])];
+    for (const provider of providers) {
+      models.setProvider(provider === "openrouter" ? privateOpenRouter() : createDirectSdkProvider((message) => console.error(message)));
+    }
+    const refresh = await models.refresh({ providers });
+    for (const [setting, provider, id] of [["FINROD_MODEL", config.provider, config.model], ["FINROD_WIKI_MODEL", config.wikiProvider, config.wikiModel]] as const) {
+      if (models.getModel(provider, id)) continue;
+      const ids = models.getModels(provider).slice(0, 20).map((model) => model.id);
       throw new Error(
-        `${setting} "${id}" is not in the ${config.provider} catalog. Set ${setting} to one of: ${ids.join(", ") || "(empty catalog)"}. ` +
+        `${setting} "${id}" is not in the ${provider} catalog. Set ${setting} to one of: ${ids.join(", ") || "(empty catalog)"}. ` +
           `Catalog refresh result: ${JSON.stringify(refresh)}`,
       );
     }
@@ -355,7 +362,7 @@ export class Chat {
       },
       instructions: () => instructionsFor(wiki, config.canary),
     });
-    new Dreaming({ threads, wiki, canary: config.canary, model: { provider: config.provider, modelId: config.wikiModel }, extensions: [recalling, reading, editing], idleMs: config.dreamIdleMs, cleanupMs: config.cleanupMs, profileDir: dir, passphrase: config.memoryPassphrase, chatgpt }).start();
+    new Dreaming({ threads, wiki, canary: config.canary, model: { provider: config.wikiProvider, modelId: config.wikiModel }, extensions: [recalling, reading, editing], idleMs: config.dreamIdleMs, cleanupMs: config.cleanupMs, profileDir: dir, passphrase: config.memoryPassphrase, chatgpt }).start();
     return new Chat(threads, wiki, voice, chatModel.input.includes("image"), join(dir, "gateway-cursor.json"));
   }
 
@@ -465,5 +472,24 @@ function userText(message: UserMessage): string {
 }
 
 function assistantText(message: AssistantMessage): string {
-  return message.content.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("");
+  return withoutDashes(message.content.flatMap((part) => (part.type === "text" ? [part.text] : [])).join(""));
+}
+
+/**
+ * `text` with its em and en dashes turned into commas and hyphens, outside code. Models use dashes whatever the prompt
+ * says, and the user reads them as a sign of machine writing.
+ */
+function withoutDashes(text: string): string {
+  // Odd parts are code: a fenced block, open until the end while it streams, or an inline span.
+  return text
+    .split(/(```[^]*?(?:```|$)|`[^`\n]*`)/)
+    .map((part, index) =>
+      index % 2
+        ? part
+        : part
+            .replace(/^([ \t]*)[—–][ \t]+/gm, "$1- ")
+            .replace(/[ \t]*—[ \t]*|[ \t]+–[ \t]+/g, ", ")
+            .replaceAll("–", "-"),
+    )
+    .join("");
 }

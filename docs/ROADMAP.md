@@ -6,10 +6,37 @@ in Element over the tailnet. This file lists what comes next, in order.
 
 ## Near term
 
+### Finrod's voice
+
+Make Finrod sound more human and warm: a wise teacher and a fatherly
+butler, in the spirit of Gandalf, Dumbledore, and Alfred from Batman.
+Remove AI quirks from its replies, such as em dashes and awkward,
+translated-sounding Brazilian Portuguese.
+
+Done: an English persona with example replies in
+`server/prompts/finrod.md`, and dashes removed in code. Next: tune it on
+DeepSeek, the chat model, then write the Brazilian Portuguese examples.
+Open: the dash-to-comma swap makes comma splices in English; Humanizer's
+pattern list (github.com/blader/humanizer) is the checklist for grading
+replies.
+
+### Memory from past conversations
+
+Research how Finrod can use its memory and past conversation logs in a
+useful way without poisoning its context. The hard problem is not stale
+or wrong memory but irrelevant memory: a fact that is true but has
+nothing to do with the topic still leaks into the reply. For example, a
+question about machine learning should not get an analogy with lasagna
+just because the user once talked about cooking. Memory should enter a
+reply only when it is relevant to the current topic. One idea to
+evaluate: a proxy or MCP server that searches past conversations on
+request, instead of loading them into the prompt.
+
 ### Subscriptions as model providers
 
-Finrod answers through the Claude subscription with
-[pi-claude-directsdk](https://github.com/joaomj/pi-claude-directsdk).
+Finrod updates its wiki through the Claude subscription with
+[pi-claude-directsdk](https://github.com/joaomj/pi-claude-directsdk), and
+chats through DeepSeek on OpenRouter.
 Other subscriptions come later, one at a time.
 
 Open: the Claude Code login is a file on the server's disk, unlike
@@ -83,4 +110,5 @@ it. pi-durable has the hooks for this (`beforeRequest`, `onYield`,
 | Avoid wide tables on a phone | The server turns tables into lists before it sends to Element | Next |
 | Search for current facts instead of answering from memory | `onYield`: if the answer used no tool and a cheap classifier says it needs fresh data, nudge the model to search | Only if seen in real use; one extra call per answer |
 | No filler and no closing offers | `onYield`: a cheap classifier flags them and a nudge asks for a rewrite | Only if seen in real use; one extra call when triggered |
+| No em or en dashes | The server turns them into commas and hyphens outside code; the prompt rule stays so the model writes sentences that need neither | Done |
 | Read words in their everyday sense ("tempo" means weather) | None found; stays in the prompt | Prompt only |

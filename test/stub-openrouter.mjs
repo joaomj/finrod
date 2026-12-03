@@ -10,7 +10,7 @@
 // FINROD_STUB_HANG=1 makes an answer stop after its first words and never finish, as when the process dies mid-answer.
 // "fetch: <url>" makes it call web_fetch. "first?" answers with the start of the first user message the model was given,
 // which shows what compaction left. Each answer reports as many tokens as a quarter of the characters of the request and of the answer. A request that does not demand zero data retention and no data collection is
-// refused, and so is one without the canary in its instructions when FINROD_CANARY_FILE is set.
+// refused, and so is one that asks for more than 100,000 output tokens, as with a key that has a spend limit, and one without the canary in its instructions when FINROD_CANARY_FILE is set.
 import { readFileSync } from "node:fs";
 
 const encoder = new TextEncoder();
@@ -79,6 +79,9 @@ globalThis.fetch = async (input, init) => {
   const refuse = (reason) => new Response(JSON.stringify({ error: { code: 400, message: `Test stub: ${reason}` } }), { status: 400, headers: { "content-type": "application/json" } });
   if (request.provider?.zdr !== true || request.provider?.data_collection !== "deny") return refuse("the request allows data retention");
   if (canary && !system.includes(canary)) return refuse("the instructions lack the canary");
+  // As OpenRouter does for a key with a spend limit, a request that could cost more than the limit is refused up front.
+  const output = request.max_completion_tokens ?? request.max_tokens;
+  if (!(output <= 100_000)) return refuse(`the request asks for up to ${output} output tokens, more than a key with a spend limit allows`);
   const known = (system.split("Core page:\n")[1] ?? "").split("\n\n")[0].split("\n").filter((line) => line.startsWith("- ")).map((line) => line.slice(2).replace(/ \(source: [^)]+\)$/, ""));
   const last = request.messages.at(-1);
   const updating = request.tools?.some((tool) => tool.function.name === "write_page");

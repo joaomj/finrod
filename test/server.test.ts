@@ -36,6 +36,18 @@ test("a message streams its answer and the conversation reopens with the same hi
   }
 });
 
+test("an answer reaches the user without em or en dashes, except in code", async () => {
+  const { base, kill } = await startServer(await newDataDir(), { hang: false });
+  try {
+    const id = ((await (await call(`${base}/api/stream`)).json()) as { id: number }).id;
+    await post(base, `/api/conversations/${id}/messages`, { text: "Ele — o João — veio entre 10–20h, `a—b`", requestId: "request-0050" });
+    const answer = (await follow(base, id, answered)).at(-1)!.messages.at(-1)!;
+    assert.equal(answer.text, "Stub answer to: Ele, o João, veio entre 10-20h, `a—b`");
+  } finally {
+    await kill();
+  }
+});
+
 test("a server killed mid-answer restarts without losing or duplicating the conversation", async () => {
   const dir = await newDataDir();
   const first = await startServer(dir, { hang: true });

@@ -9,8 +9,14 @@ This file records user-facing changes.
 - Finrod reads the images, PDF files, and text files you send in Element, with your caption. It reads the text of a PDF on the server, so a scanned PDF without text gets a reply that it cannot be read yet. Large photos are scaled down to 2,000 pixels a side before the model sees them. Files stay out of memory: search and the wiki see only your caption and the file's name.
 - The conversation the chat model reads stops at 150,000 tokens, set by `FINROD_CONTEXT_TOKENS`. Older messages leave the model's context without a summary, and the model searches them when it needs them. Files and images sent before then are gone from it, so it asks you to send one again.
 
+### Changed
+
+- Finrod talks with you through DeepSeek V4.1 Flash on OpenRouter by default, and keeps updating its wiki through the Claude Code login with Opus. `FINROD_WIKI_PROVIDER` chooses where the wiki runs, apart from the chat's `FINROD_PROVIDER`.
+- Finrod sounds like an old friend who looks after you: warm and calm, honest when you are about to make a mistake, and brief. Example replies in its instructions show that voice instead of rules against it, and the em and en dashes models favor reach you as commas and hyphens.
+
 ### Fixed
 
+- A request to OpenRouter asks for at most 32,000 output tokens. Before, it asked for the model's whole limit, 393,216 tokens for DeepSeek, which OpenRouter refuses on a key with a spend limit.
 - Search, `read_messages`, and the wiki's source check read the whole conversation log. Before, they read only what the model still saw, so they would have lost older messages once the conversation was compacted.
 
 ## [0.15.0] - 2026-11-28

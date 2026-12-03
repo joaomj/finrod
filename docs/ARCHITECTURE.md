@@ -230,16 +230,18 @@ the transcription container has no log. `test/server.test.ts` checks this.
 
 ## Model and research
 
-- The model is `FINROD_MODEL` from the provider `FINROD_PROVIDER`: an
-  OpenRouter model through pi-ai's OpenRouter provider, or a Claude model
+- The chat's model is `FINROD_MODEL` from the provider `FINROD_PROVIDER`,
+  and wiki updates use `FINROD_WIKI_MODEL` from `FINROD_WIKI_PROVIDER`. Each
+  is an OpenRouter model through pi-ai's OpenRouter provider, or a Claude model
   through [pi-claude-directsdk](https://github.com/joaomj/pi-claude-directsdk),
   which runs the Claude Code executable with its login, one process per
   conversation.
   The build bundles pi-claude-directsdk because it ships TypeScript source.
-  Startup fails if the model is not in the provider's catalog.
+  Startup fails if either model is not in its provider's catalog.
 - Every OpenRouter request demands zero data retention and no data
   collection (`provider.zdr`, `provider.data_collection`), in addition to
-  the account's privacy settings.
+  the account's privacy settings, and asks for at most 32,000 output
+  tokens, which a key with a spend limit allows.
 - With `FINROD_CANARY_FILE`, the chat's and the wiki updates' instructions
   end with canary tokens (`server/canary.ts`), so a token's alert reports a
   leaked prompt. Web research refuses requests that contain the canary.
