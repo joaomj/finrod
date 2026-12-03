@@ -49,7 +49,7 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
     throw new Error(`FINROD_WIKI_PROVIDER must be one of ${PROVIDERS.join(", ")}; got "${env.FINROD_WIKI_PROVIDER}".`);
   }
   if ((provider === "openrouter" || wikiProvider === "openrouter") && !env.OPENROUTER_API_KEY) {
-    throw new Error("OPENROUTER_API_KEY is not set. Provide the OpenRouter API key in the service environment.");
+    throw new Error("OPENROUTER_API_KEY is not set. On the server, finrod-data.service reads it from the Proton Pass item finrod-llm-key; elsewhere, set it in the environment.");
   }
   const profile = env.FINROD_PROFILE ?? "default";
   if (!/^[a-z0-9-]+$/.test(profile)) {

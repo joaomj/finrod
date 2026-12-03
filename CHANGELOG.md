@@ -12,6 +12,7 @@ This file records user-facing changes.
 ### Changed
 
 - Finrod talks with you through DeepSeek V4.1 Flash on OpenRouter by default, and keeps updating its wiki through the Claude Code login with Opus. `FINROD_WIKI_PROVIDER` chooses where the wiki runs, apart from the chat's `FINROD_PROVIDER`.
+- On the server, the OpenRouter key comes from the Proton Pass item `finrod-llm-key` at start, like the data passphrase, and stays out of `finrod.env`. To move to this version: grant the agent token that item, install the new `finrod.service`, remove `OPENROUTER_API_KEY` and `FINROD_PROVIDER` from `finrod.env`, and restart `finrod-data.service`.
 - Finrod sounds like an old friend who looks after you: warm and calm, honest when you are about to make a mistake, and brief. Example replies in its instructions show that voice instead of rules against it, and the em and en dashes models favor reach you as commas and hyphens.
 
 ### Fixed

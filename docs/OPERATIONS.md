@@ -29,7 +29,7 @@ is wrong. The error names the setting and how to fix it.
 
 | Setting | Required | Default | Meaning |
 | --- | --- | --- | --- |
-| `OPENROUTER_API_KEY` | When either provider is `openrouter` | None | OpenRouter API key. Each request asks for at most 32,000 output tokens, so a key with a spend limit works |
+| `OPENROUTER_API_KEY` | When either provider is `openrouter` | None | OpenRouter API key. On the server, `finrod-data.service` reads it from Proton Pass; leave it out of `finrod.env`. Each request asks for at most 32,000 output tokens, so a key with a spend limit works |
 | `FINROD_PROVIDER` | No | `openrouter` | Where the chat's answers come from: `openrouter`, or `claude-directsdk` for the Claude Code login on the server; see [Claude subscription](#claude-subscription) |
 | `FINROD_WIKI_PROVIDER` | No | `claude-directsdk` | Where wiki updates and cleanups run: `openrouter` or `claude-directsdk` |
 | `FINROD_GATEWAY_TOKEN` | Yes | None | Secret the gateway sends with every request, at least 32 characters. Create it with `openssl rand -hex 32` |
@@ -101,7 +101,7 @@ lingering enabled for the user (`loginctl enable-linger`), Podman, and the
 1. Install Node 22.19 or later under `~/.local/opt/node`.
 2. Copy `deploy/finrod-update` to `~/.local/bin/` and make it executable.
 3. Copy the files in `deploy/systemd/` to `~/.config/systemd/user/`.
-4. Write `finrod.env` with `OPENROUTER_API_KEY`, `FINROD_GATEWAY_TOKEN`, and
+4. Write `finrod.env` with `FINROD_GATEWAY_TOKEN` and
    `FINROD_TRANSCRIBE_COMMAND`, and `gateway.env` as in [Gateway](#gateway).
    Set both to mode `0600`.
 5. Set up [encrypted data](#encrypted-data), with `deploy/data-encrypt` from the
@@ -122,18 +122,20 @@ only at `data/`, while it runs.
 
 The passphrase is the `secret key` field of the Proton Pass item
 `finrod-joao-encryption-key`, and it is nowhere on the server's disk. The
-agent token sees that item only, through an item share, so the scripts find
-it by title, not through the `minipc` vault.
+OpenRouter key, the `api-key` field of `finrod-llm-key`, is not either. The
+agent token sees these two items only, through item shares, so the scripts
+find them by title, not through the `minipc` vault.
 
 `finrod.service` needs `finrod-data.service`, which holds the mount. When it
 starts, `finrod-data-unlock` (`deploy/data-unlock`):
 
 1. Logs in to Proton Pass with an agent token, in a throwaway session in
    `$XDG_RUNTIME_DIR/finrod/`, which is in memory.
-2. Reads the passphrase, and logs out.
+2. Reads the passphrase and the OpenRouter key, and logs out.
 3. Mounts `data.crypt` at `data/`, and leaves the passphrase in the same
    runtime folder for `memories.enc`, the memory file of versions before
    the wiki, which is also encrypted with it (AES-256-GCM, key from scrypt).
+   The key goes to `openrouter.env` there, which `finrod.service` loads.
 
 A restart of Finrod keeps the mount. When `finrod-data.service` stops,
 systemd stops Finrod, unmounts the folder, and deletes the runtime folder.
@@ -141,8 +143,8 @@ Finrod cannot start when Proton Pass is unreachable.
 
 The agent token is sealed to this machine with `systemd-creds`
 (`pass-token.cred`), so a copy of the disk cannot use it. Give it read
-access to that one item only, and revoke it in Proton Pass if the server is
-lost.
+access to those two items only, and revoke it in Proton Pass if the server
+is lost.
 
 ### Set up
 
@@ -153,6 +155,7 @@ lost.
    ```sh
    pass-cli agent create finrod-minipc --expiration 1y
    pass-cli agent access grant finrod-minipc --vault-name minipc --item-title finrod-joao-encryption-key --role viewer
+   pass-cli agent access grant finrod-minipc --vault-name minipc --item-title finrod-llm-key --role viewer
    ```
 
 3. On the server, run `~/.local/share/finrod/current/deploy/data-encrypt` and
