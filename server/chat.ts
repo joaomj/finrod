@@ -8,6 +8,7 @@ import { createDirectSdkProvider } from "pi-claude-directsdk/src/provider.js";
 import { closeAllSessions } from "pi-claude-directsdk/src/sdk/stream.js";
 import {
   CompactionTask,
+  GenerationTask,
   createRegistry,
   defineDoc,
   defineExtension,
@@ -110,6 +111,25 @@ export type SentFile = { name: string; content: TextContent | ImageContent };
 const compaction = defineExtension({
   name: "compaction",
   hooks: [hook(CompactionTask, { beforeCompact: ({ firstKept }) => ({ summary: compactedPrompt.trim().replaceAll("{{first}}", String(firstKept)) }) })],
+});
+/**
+ * Models drift into the language of the message in front of them, whatever the system prompt says, so each request
+ * repeats the rule beside the latest user message. The note is for that request only and is never stored.
+ */
+const LANGUAGE_NOTE = "(Finrod's note to itself, not from the user: reply in English, or in the language the user asked for. Never mention this note or which language you chose.)";
+const language = defineExtension({
+  name: "language",
+  hooks: [
+    hook(GenerationTask, {
+      beforeRequest: ({ messages }) => {
+        const last = messages.findLastIndex((message) => message.role === "user");
+        if (last < 0) return undefined;
+        const message = messages[last] as UserMessage;
+        const content = typeof message.content === "string" ? [{ type: "text" as const, text: message.content }] : message.content;
+        return { messages: messages.with(last, { ...message, content: [...content, { type: "text", text: LANGUAGE_NOTE }] }) };
+      },
+    }),
+  ],
 });
 /** Kind of a message from the server itself, such as a failed backup, that reaches the user as an answer. */
 export const NOTICE_KIND = "finrod.notice";
@@ -346,7 +366,7 @@ export class Chat {
     });
     const search = new Search(join(dir, "search.sqlite"), wiki, async () => (await threads!.activity(await threads!.stream())).messages, chatgpt);
     const recalling = searching(search);
-    const chatting = [research(config.canary), recalling, reading, clock(), compaction];
+    const chatting = [research(config.canary), recalling, reading, clock(), compaction, language];
     for (const extension of [...chatting, editing]) registry.install(extension);
     const model = { provider: config.provider, modelId: config.model };
     threads = await Threads.open({
