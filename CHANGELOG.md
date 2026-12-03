@@ -4,6 +4,12 @@ This file records user-facing changes.
 
 ## [Unreleased]
 
+## [0.16.2] - 2026-12-03
+
+### Fixed
+
+- Finrod answers in English when you write in Portuguese. In 0.16.1, about a third of such replies still came back in Portuguese. Ask for another language and it answers in that one, without comment.
+
 ## [0.16.1] - 2026-12-03
 
 ### Changed
