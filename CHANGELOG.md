@@ -4,6 +4,8 @@ This file records user-facing changes.
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-12-03
+
 ### Added
 
 - Finrod reads the images, PDF files, and text files you send in Element, with your caption. It reads the text of a PDF on the server, so a scanned PDF without text gets a reply that it cannot be read yet. Large photos are scaled down to 2,000 pixels a side before the model sees them. Files stay out of memory: search and the wiki see only your caption and the file's name.
