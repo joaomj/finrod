@@ -15,10 +15,11 @@ const MAX_TEXT_CHARS = 600;
  */
 export class Search {
   private readonly db: DatabaseSync;
+  private refreshing: Promise<void> = Promise.resolve();
 
   constructor(
     path: string,
-    private readonly wiki: Wiki,
+    private readonly wiki: Pick<Wiki, "index" | "read">,
     /** Every message of the user's stream, oldest first. */
     private readonly messages: () => Promise<ChatMessage[]>,
     readonly chatgpt?: ChatGPT,
@@ -54,7 +55,10 @@ export class Search {
     const match = matchOf(query);
     if (!match) return "Give one or more words to search for.";
     const all = await this.messages();
-    await this.refresh(all);
+    // Two searches at once, as from the chat and a wiki update, would otherwise both add the same new messages.
+    const refreshed = this.refreshing.then(() => this.refresh(all));
+    this.refreshing = refreshed.catch(() => {});
+    await refreshed;
     const current = all.findLast((message) => message.role === "user")?.id ?? Number.MAX_SAFE_INTEGER;
     const pages = this.db.prepare("SELECT path, snippet(pages, 0, '', '', '…', 24) AS text FROM pages WHERE pages MATCH ? ORDER BY bm25(pages) LIMIT 3").all(match) as { path: string; text: string }[];
     const messages = this.db.prepare("SELECT id, at, role, text, bm25(messages) AS rank FROM messages WHERE messages MATCH ? AND id < ? ORDER BY rank LIMIT ?").all(match, current, limit) as { id: number; at: number; role: string; text: string; rank: number }[];

@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# Run the memory eval on the server with the OpenRouter key of the Proton Pass item finrod-eval, read with Finrod's
+# sealed agent token. The key lives only in this process's environment. Output goes to the terminal and to
+# <profile>/evals/memory/logs/. Usage: deploy/memory-eval <arguments of dist/memory-eval.js>, such as: deploy/memory-eval snapshot
+set -euo pipefail
+
+ROOT=$HOME/.local/share/finrod
+PROFILE=$ROOT/data/profiles/default
+EVAL_JS=${FINROD_EVAL_JS:-$ROOT/current/dist/memory-eval.js}
+KEY_ITEM=finrod-eval
+KEY_FIELD=${FINROD_EVAL_KEY_FIELD:-api-key}
+NODE=$HOME/.local/opt/node/bin/node
+export PATH=$HOME/.local/bin:$PATH
+
+mountpoint -q "$ROOT/data" || { echo "The encrypted data folder $ROOT/data is not mounted; start finrod-data.service." >&2; exit 1; }
+[[ -f $EVAL_JS ]] || { echo "No eval build at $EVAL_JS; set FINROD_EVAL_JS or install a release with dist/memory-eval.js." >&2; exit 1; }
+
+# The snapshot and the golden review read only local data and need no key.
+if [[ ${1:-} != snapshot && "${1:-} ${2:-}" != "golden review" && "${1:-} ${2:-}" != "golden freeze" ]]; then
+  session=$(mktemp -d -p "/run/user/$(id -u)")
+  trap 'pass-cli logout >/dev/null 2>&1 || true; rm -rf "$session"' EXIT
+  export PROTON_PASS_SESSION_DIR=$session PROTON_PASS_KEY_PROVIDER=env
+  PROTON_PASS_ENCRYPTION_KEY=$(head -c 32 /dev/urandom | base64)
+  export PROTON_PASS_ENCRYPTION_KEY PROTON_PASS_AGENT_REASON="Finrod memory eval: OpenRouter key for an offline eval run"
+  PROTON_PASS_PERSONAL_ACCESS_TOKEN=$(systemd-creds decrypt --user --name=pass-token "$ROOT/pass-token.cred" -) pass-cli login >/dev/null
+  share=$(pass-cli share list --output json | python3 -c 'import json, sys; print(next((s["id"] for s in json.load(sys.stdin)["shares"] if s["name"] == sys.argv[1]), ""))' "$KEY_ITEM")
+  [[ -n $share ]] || { echo "Finrod's agent token has no access to the Proton Pass item $KEY_ITEM. Grant it viewer access to that item." >&2; exit 1; }
+  OPENROUTER_API_KEY=$(pass-cli item view --share-id "$share" --item-title "$KEY_ITEM" --field "$KEY_FIELD" | tr -d '\n')
+  [[ -n $OPENROUTER_API_KEY ]] || { echo "Proton Pass returned no $KEY_FIELD in $KEY_ITEM; set FINROD_EVAL_KEY_FIELD to the field's name." >&2; exit 1; }
+  export OPENROUTER_API_KEY
+  # Optional: a management key in the same item lets the eval read the account's balance, not only the key's limit.
+  if pass-cli item view --share-id "$share" --item-title "$KEY_ITEM" --output json | python3 -c 'import json, sys; sys.exit(0 if "management-key" in json.dumps(json.load(sys.stdin)) else 1)'; then
+    OPENROUTER_MANAGEMENT_KEY=$(pass-cli item view --share-id "$share" --item-title "$KEY_ITEM" --field management-key | tr -d '\n')
+    export OPENROUTER_MANAGEMENT_KEY
+  fi
+  pass-cli logout >/dev/null 2>&1 || true
+fi
+
+logs=$PROFILE/evals/memory/logs
+mkdir -p -m 700 "$logs"
+log=$logs/$(date -u +%Y%m%dT%H%M%SZ)-${1:-none}.log
+echo "Logging to $log" >&2
+# The review is interactive, so its output is not piped through tee.
+if [[ "${1:-} ${2:-}" == "golden review" ]]; then exec "$NODE" "$EVAL_JS" --profile "$PROFILE" "$@"; fi
+"$NODE" "$EVAL_JS" --profile "$PROFILE" "$@" 2>&1 | tee "$log"

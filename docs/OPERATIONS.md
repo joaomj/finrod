@@ -40,7 +40,7 @@ is wrong. The error names the setting and how to fix it.
 | `FINROD_WIKI_CLEANUP_SECONDS` | No | `604800` (7 days) | How often Finrod checks the whole wiki against its sources, merges, and prunes. A cleanup also waits for a quiet chat |
 | `FINROD_WIKI_IDLE_SECONDS` | No | `1800` | How long the chat stays quiet before Finrod updates the wiki from it |
 | `FINROD_MODEL` | No | `deepseek/deepseek-v4.1-flash-1017` with `openrouter`, `sonnet` with `claude-directsdk` | Model ID of the chat, in the catalog of `FINROD_PROVIDER` |
-| `FINROD_CONTEXT_TOKENS` | No | `150000`; for a model with a smaller window, pi-durable's own limit | Most tokens of conversation the chat model reads, at least 64,000 and at most the model's window. Older messages leave its context, and it finds them with search; see [Architecture](ARCHITECTURE.md#context) |
+| `FINROD_CONTEXT_TOKENS` | No | `8000` | T, the newest tokens of conversation that the chat model keeps word for word: at least 1,000 and at most half the model's window. When the conversation passes 2T tokens, older messages leave the model's context, and it finds them with search. See [Architecture](ARCHITECTURE.md#context) |
 | `FINROD_PORT` | No | `8787` | Port on `127.0.0.1` |
 | `FINROD_DATA_DIR` | No | `.finrod` | Data directory; the service sets it |
 | `FINROD_PROFILE` | No | `default` | Profile name: lowercase letters, digits, hyphens |
@@ -396,6 +396,83 @@ cited texts from the laptop:
 ```sh
 ssh <user>@<server> 'cd ~/.local/share/finrod/data/profiles/default && python3 - evals/recaps/<recap>.json' < scripts/recap-sources.py
 ```
+
+## Memory evaluation
+
+The memory eval measures two things for the chat model:
+
+- **Trigger.** It checks whether the model calls a memory tool when a
+  message needs a past fact.
+- **Retrieval.** It checks whether search returns the message that says
+  the fact, measured by hit@5, MRR@10, and strict precision@5.
+
+The eval runs outside Finrod on a snapshot of the profile. It never writes to
+`finrod.sqlite` or to the chat. Everything that it writes stays in
+`data/profiles/default/evals/memory/`, in the encrypted folder, and never
+in Git:
+
+| Path | Content |
+| --- | --- |
+| `snapshots/<id>/` | The stream as messages and a copy of the wiki pages. The ID is a hash of the content. |
+| `golden/draft.jsonl`, `golden/review.jsonl` | The drafted probes and the verdicts on them, from the judge or the user. |
+| `golden/judge.jsonl` | The judge model's decision and reasons for each probe. |
+| `golden/golden-v<N>.jsonl` | The frozen golden set and its SHA-256. A version never changes. |
+| `runs/<time>-<commit>-<model>-context<N>/` | `config.json`, `smoke.jsonl`, `events.jsonl`, `baseline.jsonl`, `metrics.json`, and `summary.txt`. |
+| `logs/` | The output of each command. |
+
+Each probe keeps the fact and the text of the messages that it cites. The
+golden set stays valid if the wiki is deleted.
+
+`deploy/memory-eval` runs `dist/memory-eval.js`. It reads the
+OpenRouter key from the Proton Pass item `finrod-eval` with Finrod's sealed
+agent token, so the agent token needs viewer access to that item. On the
+server, run these commands in order:
+
+```sh
+cd ~/.local/share/finrod/current
+deploy/memory-eval snapshot                  # prints <snapshot>
+deploy/memory-eval golden draft <snapshot>   # one probe per wiki fact
+deploy/memory-eval golden judge              # a judge model decides the clear probes
+deploy/memory-eval golden review             # interactive; q stops, a rerun resumes
+deploy/memory-eval golden freeze 1
+deploy/memory-eval run <snapshot> \
+  ~/.local/share/finrod/data/profiles/default/evals/memory/golden/golden-v1.jsonl
+```
+
+The run compares the `push` arm, which is Finrod today with the core page
+and the index in the prompt, with the `pull` arm, which has no wiki and only
+search. It also scores the probe text as a search query without a model. The
+chat model is `deepseek/deepseek-v4.1-flash-1017` at temperature 0, with 3
+repeats per probe. The intervals resample probes, not runs. Every command
+continues from where a stopped run left off, or does nothing when its work is
+already done. The exception is `run`, which always starts a new run folder.
+
+`golden judge` accepts or rejects each probe with a judge model from another
+family than the generator. `golden review` then shows the user only the
+probes that the judge could not decide, the preferences, and a blind sample
+of about 10% of its decisions. `golden freeze` reports how often the judge
+agreed with the user on that sample.
+
+`run --context <N>` puts the newest N messages of the conversation before
+each probe, and `--context all` puts the whole conversation. Without it, each
+probe arrives alone. Before the full run, `run` sends 4 probes through each
+arm. It stops if one of them fails, or if the projected cost with a 20% margin
+is more than the eval may still spend. It also stops at the first request
+that OpenRouter refuses with 401, 402, or 403.
+
+The eval records what OpenRouter charged for each request. OpenRouter puts
+the charge in the answer's own data (`usage.cost`), and the eval reads it
+there. OpenRouter keeps no record of a zero-retention request to look it up
+later. What the eval may still spend is the smaller of two amounts:
+
+- What the key's limit leaves, from `GET /api/v1/key`.
+- The account's balance, from `GET /api/v1/credits`. Only a management key
+  reads it. Put one in the `management-key` field of the Proton Pass item
+  `finrod-eval`, and `deploy/memory-eval` passes it to the eval. Without it,
+  the eval checks the key's limit only.
+
+[Memory decisions](MEMORY-DECISIONS.md#evidence-from-the-memory-eval) has
+the results of the first run.
 
 ## Backup and restore
 
