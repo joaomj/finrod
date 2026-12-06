@@ -326,6 +326,38 @@ chat. Each eval step records the provider that served it, so a later change
 of routing shows in the run data. Costs from runs before this change are
 about 5 times what the same runs cost now.
 
+### Where search misses
+
+`memory-eval misses` replays every search query that the model wrote in
+the runs above on a fresh index of the snapshot, with no model call. The
+replay gave the runs' own results for all 3,836 distinct queries. For each
+query, it finds where the cited message ranks, 200 results deep.
+
+- In 36% of the queries, the cited message shares no word with the query.
+  No ranking can find it; only a different query can.
+- In 31%, the cited message matches but ranks 11 to 200, below the 10
+  results that search shows.
+- Search keeps two indexes and merges their results by BM25 scores, which
+  are not comparable across indexes. Ranked in its own index, the cited
+  message is in the top 10 for 23% more queries.
+- `MAX_TEXT_CHARS` shortens only what results show; every message is
+  indexed whole. The shortened text hid the matched words in 11 of 460
+  searches that showed a cited message.
+
+The same queries, replayed on the implicit probe runs that searched, with
+T = 8,000 tokens, the compaction note, and the memory note, in `pull`.
+A run counts as found when any of its searches shows a cited message:
+
+| Search | Found |
+| --- | --- |
+| Today: two indexes, 10 results | 0.37 |
+| One index, 10 results | 0.38 |
+| One index, 50 results, each a passage of 32 tokens around the matched words | 0.66 |
+
+A search with 50 passages returns about 10,300 characters, against about
+5,400 today. The replay shows that the cited message reaches the model;
+whether the model notices it among 50 results needs a run with the model.
+
 ## Settled: pull only, and the wiki goes
 
 Finrod keeps the log and search, and the model pulls what it needs. The

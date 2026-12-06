@@ -102,7 +102,7 @@ export class Search {
 }
 
 /** An FTS5 query from free words, "quoted phrases", and prefixes such as filho*; any of them may match. */
-function matchOf(query: string): string {
+export function matchOf(query: string): string {
   const terms = [...query.matchAll(/"([^"]+)"|([\p{L}\p{N}]+)(\*)?/gu)].map(([, phrase, word, prefix]) =>
     phrase ? `"${phrase.replace(/[^\p{L}\p{N}\s]/gu, " ").trim()}"` : `"${word}"${prefix ?? ""}`,
   );
