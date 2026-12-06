@@ -299,14 +299,14 @@ English. Of the 168 cited messages, 130 are in Portuguese.
 
 - **Recall:** search matches words, so an English query rarely finds a
   Portuguese message. Most of the user's future messages will be written in
-  English, and a minority will be Portuguese voice messages, so this gap
-  grows over time.
+  English, and a minority will be Portuguese voice messages, which can be
+  translated to English when they are transcribed. So this gap grows over
+  time.
 - **Trigger:** English probes were searched less often. With 16 probes, and
   English probes that may be phrased more generally, this does not show an
   effect of language.
 - **The eval does not match future use yet.** Most probes are in Portuguese.
-  English versions of the probes, and a few probes in the style of a voice
-  transcription, would make it match.
+  English versions of the probes would make it match.
 
 ### Provider routing changes the cost
 
@@ -409,7 +409,7 @@ narrows by date or conversation.
   by theme. They stay plain text, but they add a step to every message.
   They are tried only if the eval shows that the plain tools fall short.
 - **Allowed if cheap:** short plain-text labels on groups of messages, such
-  as the title of a ChatGPT conversation, returned with each result. This
+  as the title of a conversation, returned with each result. This
   is the one part of [QMD](https://github.com/tobi/qmd) that fits; the rest
   of QMD (vector search, query expansion, rank fusion, and a reranking
   model) does not.
@@ -433,7 +433,7 @@ chat model.
 The memory system will leave the chat interface and become an MCP server.
 The chat model will reach memory only through the server's tools.
 
-- **Write:** append messages and import a ChatGPT history. The log never
+- **Write:** append messages. The log never
   changes.
 - **Read:** plain query tools: word search, reading messages and
   conversations, and read-only SQL.
