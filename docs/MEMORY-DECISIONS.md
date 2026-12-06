@@ -1,7 +1,7 @@
 # Memory decisions
 
 This document records decisions about Finrod's memory and the evidence
-behind them. Two are open and one is settled. It is not a plan. [Architecture](ARCHITECTURE.md#memory)
+behind them. One is open and four are settled. It is not a plan. [Architecture](ARCHITECTURE.md#memory)
 describes the memory as it works today.
 
 ## Push and pull
@@ -213,7 +213,7 @@ own queries do better than the raw probe.
 
 - The eval has one snapshot, one chat model, and one user.
 - The eval measures whether memory reaches the model. It does not grade the
-  replies, so it does not settle Decision 1 alone.
+  replies.
 - The `push` arm can answer from the wiki text without a cited message. The
   "reached the model" rate does not count those answers.
 - The costs that this run recorded are low. They come from pi-ai, which
@@ -284,38 +284,68 @@ were searched at 0.43 in `push` and 0.10 in `pull`.
   the context again, so a short context keeps this cheap. OpenRouter charged
   $0.86 for the 426 probe runs at 8,000 tokens and $0.96 at 16,000.
 
-## Decision 1: push-first or pull-first
+### Language of the probes and the messages
 
-**Pull-first.** Remove the wiki, the dreaming pass, the recap, and the
-cleanup. Keep the log and search. The model pulls what it needs.
+The runs above, split by language at no cost, show that recall depends on
+the language of the query. A word-list check, not a language detector,
+classified each text. Of the 168 probes, 127 are in Portuguese and 41 in
+English. Of the 168 cited messages, 130 are in Portuguese.
 
-- Gain: it follows the article. It removes about 630 lines, a second model
-  provider, and the Claude Code login file. It also removes the push that
-  causes the roadmap's irrelevant-memory problem.
-- Cost: today the chat model almost never pulls. Without push, Finrod forgets
-  who the user is until the model learns to search, or until a stronger chat
-  model replaces DeepSeek.
+| Implicit probes, T = 8,000 tokens | Portuguese probes (55) | English probes (16) |
+| --- | --- | --- |
+| Searched, `push` | 0.99 | 0.75 |
+| Searched, `pull` | 0.88 | 0.54 |
+| Cited message came back, of the runs that searched | 0.52 | 0.08 to 0.11 |
 
-**Push-first.** Keep a small cache in every message.
+- **Recall:** search matches words, so an English query rarely finds a
+  Portuguese message. Most of the user's future messages will be written in
+  English, and a minority will be Portuguese voice messages, so this gap
+  grows over time.
+- **Trigger:** English probes were searched less often. With 16 probes, and
+  English probes that may be phrased more generally, this does not show an
+  effect of language.
+- **The eval does not match future use yet.** Most probes are in Portuguese.
+  English versions of the probes, and a few probes in the style of a voice
+  transcription, would make it match.
 
-- Gain: no latency, and the model can use a fact that the message does not
-  mention, such as who "he" is.
-- Cost: about 1,000 tokens per message today, and unrelated facts can leak
-  into replies.
+### Provider routing changes the cost
 
-A middle option exists. Keep only a small core page, linked to its sources
-and kept by the user or the agent. Drop the index, the other pages, the
-dreaming pass, and the recap. The core page then is the article's hot cache.
+OpenRouter routes each request to a provider by a setting of the account.
+The costs above were measured while that setting sorted providers by
+throughput, which sent most requests to one of the most expensive providers.
+Three checks of the same 4 probes compared the settings:
 
-What would settle it: replay a sample of past user messages through the
-current chat model, with and without the wiki, and grade the replies. The
-[memory eval](#evidence-from-the-memory-eval) shows that in a long
-conversation the model reaches its memory for under 10% of the probes in
-both arms. With a short context and the memory note, it searches in most
-runs, and retrieval is the limit: the cited message comes back in about 4
-runs of 10.
-`wiki-eval` measures whether the wiki keeps the facts that the user approved.
-No current check measures whether the wiki makes replies better.
+| Account setting | Charged per million tokens |
+| --- | --- |
+| Sort by throughput | $0.118 |
+| Default | $0.115 |
+| Cheapest first | $0.025 |
+
+The account now sorts by price, cheapest first, which also applies to the
+chat. Each eval step records the provider that served it, so a later change
+of routing shows in the run data. Costs from runs before this change are
+about 5 times what the same runs cost now.
+
+## Settled: pull only, and the wiki goes
+
+Finrod keeps the log and search, and the model pulls what it needs. The
+wiki goes, with everything that serves it: the pages, the core page and
+the index in the instructions, the wiki update, the cleanup, the recap,
+the undo of wiki changes, and `wiki-eval`.
+
+- Gain: it follows the Hatchery article. It removes about 630 lines, a
+  second model provider, and the Claude Code login file. It removes the push
+  that puts unrelated facts into replies, and the memory server needs no
+  model at all.
+- Cost, measured by the [memory eval](#evidence-from-the-memory-eval): on
+  implicit probes at T = 8,000 tokens, the model searched in 0.93 of the
+  runs with the wiki pushed, against 0.80 without it. Recall was the same in
+  both arms, about 0.45 of the runs that searched. Without push, a fact that
+  the message does not mention, such as who "he" is, needs a search.
+
+The removal must keep what only the wiki holds today. The approved
+memories in `memories.enc` reached Finrod only through the first wiki
+update, so they need another way into search.
 
 ## Decision 2: how to treat content that strangers wrote
 
@@ -358,7 +388,73 @@ research. Neither system keeps a copy of the other's collections.
   [Decision 2](#decision-2-how-to-treat-content-that-strangers-wrote)
   covers the risk of their content.
 
+## Settled: retrieval stays minimal
+
+The next work improves recall: when the model searches, the cited message
+should come back. The approach follows the
+[Hatchery article](https://hatchery.build/blog/the-bitter-lesson-for-agent-memory):
+current models reason well enough that memory only has to give them the
+means to query the raw log. The tools stay plain, and the model does the
+reasoning: it translates its own queries, rephrases after a miss, and
+narrows by date or conversation.
+
+- **Kept:** the immutable log as the source of truth, word search (BM25 in
+  SQLite FTS5), reading messages and whole conversations, and read-only SQL
+  if search's filters prove too narrow.
+- **Not used:** embeddings, rerankers, query expansion, and a model that
+  reasons over messages as they arrive and stores its conclusions, as
+  [Honcho](https://honcho.dev/blog/memory-as-reasoning) proposes. Each adds
+  a component that the model can replace with its own queries.
+- **Held back:** translating the stored messages and grouping conversations
+  by theme. They stay plain text, but they add a step to every message.
+  They are tried only if the eval shows that the plain tools fall short.
+- **Allowed if cheap:** short plain-text labels on groups of messages, such
+  as the title of a ChatGPT conversation, returned with each result. This
+  is the one part of [QMD](https://github.com/tobi/qmd) that fits; the rest
+  of QMD (vector search, query expansion, rank fusion, and a reranking
+  model) does not.
+
+The experiments run in this order, each measured by the memory eval:
+
+1. Find where each miss ranks, and whether `MAX_TEXT_CHARS` limits what is
+   indexed or only what results show. This replays recorded queries and
+   costs nothing.
+2. Tell the model that most of the log is in Portuguese, so that it can
+   search in both languages.
+3. Let the model read the whole conversation around a result.
+4. Add read-only SQL over the log.
+
+To separate a weak tool from a weak model, a run can repeat the same tools
+with a stronger model. That run only diagnoses; it does not change the
+chat model.
+
+## Settled: memory becomes an MCP server, and the calling model retrieves
+
+The memory system will leave the chat interface and become an MCP server.
+The chat model will reach memory only through the server's tools.
+
+- **Write:** append messages and import a ChatGPT history. The log never
+  changes.
+- **Read:** plain query tools: word search, reading messages and
+  conversations, and read-only SQL.
+- **No model.** The calling model runs the queries itself.
+  The server does not offer a `recall(question)` tool that runs its own
+  model.
+  - Gain: the server is a plain data service, the smallest design, and
+    standard engineering practice. It needs no model key.
+  - Cost: recall depends on the calling model. Today that is the chat
+    model, DeepSeek flash.
+- **The memory eval becomes the server's acceptance test.** It already runs
+  outside Finrod, on a snapshot.
+
+One point stays open: pi-durable keeps the conversation log to run the
+conversation and survive restarts. The server needs its own append-only
+copy, so the two logs must stay in step.
+
 ## References
 
 - Arjun Kumar, "The bitter lesson for agent memory", Hatchery, 2 December
   2026: <https://hatchery.build/blog/the-bitter-lesson-for-agent-memory>
+- Courtland Leer and Vince Trost, "Memory as Reasoning", Honcho, 19 August
+  2025: <https://honcho.dev/blog/memory-as-reasoning>
+- Tobi Lütke, QMD: <https://github.com/tobi/qmd>
