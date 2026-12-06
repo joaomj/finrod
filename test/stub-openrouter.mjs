@@ -17,6 +17,9 @@ const encoder = new TextEncoder();
 const canary = process.env.FINROD_CANARY_FILE ? readFileSync(process.env.FINROD_CANARY_FILE, "utf8").trim() : undefined;
 /** A message's text; an image shows as [image <type> <width>x<height>], the size read from a PNG's header. */
 const text = (content) => (typeof content === "string" ? content : content.map((part) => part.text ?? image(part.image_url?.url ?? "")).join(" "));
+/** Finrod's notes beside a message; the stub answers the user's own words, as a model would. */
+const isNote = (part) => part.text?.startsWith("(Finrod's note to itself");
+const words = (content) => (typeof content === "string" ? content : text(content.filter((part) => !isNote(part))));
 function image(url) {
   const [, type, data] = /^data:([^;]+);base64,(.*)$/.exec(url) ?? [];
   const bytes = Buffer.from(data ?? "", "base64");
@@ -68,13 +71,26 @@ function chatTool(asked) {
 
 globalThis.fetch = async (input, init) => {
   const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+  // The key's spend limit: FINROD_STUB_KEY_REMAINING dollars left, or no limit.
+  if (url === "https://openrouter.ai/api/v1/key") {
+    const remaining = process.env.FINROD_STUB_KEY_REMAINING;
+    return new Response(JSON.stringify({ data: { usage: 0, limit_remaining: remaining === undefined ? null : Number(remaining) } }), { headers: { "content-type": "application/json" } });
+  }
+  // The account's balance, which only a management key reads: FINROD_STUB_ACCOUNT_BALANCE dollars.
+  if (url === "https://openrouter.ai/api/v1/credits") {
+    return new Response(JSON.stringify({ data: { total_credits: Number(process.env.FINROD_STUB_ACCOUNT_BALANCE ?? 100), total_usage: 0 } }), { headers: { "content-type": "application/json" } });
+  }
   if (!url.startsWith("https://openrouter.ai/api/v1/chat/completions")) {
     throw new Error(`Test stub: unexpected network request to ${url}`);
   }
   const request = JSON.parse(init.body);
-  const asked = text(request.messages.findLast((message) => message.role === "user").content);
+  const newest = request.messages.findLast((message) => message.role === "user").content;
+  const asked = words(newest);
+  // Each answer has its own ID, and its last chunk carries what OpenRouter charged: a tenth of a cent.
+  const id = `stub-${crypto.randomUUID()}`;
+  const charge = { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2, cost: 0.001 };
   const chunk = (delta, finish = null) =>
-    `data: ${JSON.stringify({ id: "stub", object: "chat.completion.chunk", created: 0, model: request.model, choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`;
+    `data: ${JSON.stringify({ id, object: "chat.completion.chunk", created: 0, model: request.model, choices: [{ index: 0, delta, finish_reason: finish }], ...(finish ? { usage: charge } : {}) })}\n\n`;
   const system = String(request.messages.find((message) => message.role === "system")?.content ?? "");
   const refuse = (reason) => new Response(JSON.stringify({ error: { code: 400, message: `Test stub: ${reason}` } }), { status: 400, headers: { "content-type": "application/json" } });
   if (request.provider?.zdr !== true || request.provider?.data_collection !== "deny") return refuse("the request allows data retention");
@@ -108,6 +124,7 @@ globalThis.fetch = async (input, init) => {
       if (updating) return answer("Done.");
       if (last.role === "tool") return answer(`Read: ${text(last.content)}`);
       if (asked === "which model?") return answer(`Model ${request.model}`);
+      if (asked === "notes?") return answer(`Notes: ${typeof newest === "string" ? "" : newest.filter(isNote).map((part) => part.text).join(" ")}`);
       if (asked === "first?") return answer(`First: ${text(request.messages.find((message) => message.role === "user").content).slice(0, 300)}`);
       send(chunk({ role: "assistant", content: "Stub answer" }));
       if (process.env.FINROD_STUB_HANG === "1") return;
@@ -115,7 +132,7 @@ globalThis.fetch = async (input, init) => {
       const rest = ` to: ${asked}${known.length ? ` (knows: ${known.join("; ")})` : ""}`;
       send(chunk({ content: rest }));
       send(chunk({}, "stop"));
-      send(`data: ${JSON.stringify({ id: "stub", object: "chat.completion.chunk", created: 0, model: request.model, choices: [], usage: { prompt_tokens: Math.ceil(init.body.length / 4), completion_tokens: Math.ceil(rest.length / 4), total_tokens: Math.ceil((init.body.length + rest.length) / 4) } })}\n\n`);
+      send(`data: ${JSON.stringify({ id, object: "chat.completion.chunk", created: 0, model: request.model, choices: [], usage: { prompt_tokens: Math.ceil(init.body.length / 4), completion_tokens: Math.ceil(rest.length / 4), total_tokens: Math.ceil((init.body.length + rest.length) / 4), cost: 0.001 } })}\n\n`);
       send("data: [DONE]\n\n");
       controller.close();
     },

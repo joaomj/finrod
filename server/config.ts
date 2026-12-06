@@ -12,8 +12,8 @@ export type Config = {
   /** Where wiki updates and cleanups run; they are offline, so they can use a slower, stronger model than the chat. */
   readonly wikiProvider: Provider;
   readonly wikiModel: string;
-  /** The most tokens of conversation the chat model reads; older messages leave its context, and it searches them. */
-  readonly contextTokens?: number;
+  /** T: the newest tokens of conversation the chat model keeps word for word; see DEFAULT_CONTEXT_TOKENS. */
+  readonly contextTokens: number;
   /** Script that prints the transcript of the audio file it is given; voice is off without it. */
   readonly transcribeCommand?: string;
   /** Secret the Matrix gateway, Finrod's only client, sends with every request. */
@@ -28,9 +28,13 @@ export type Config = {
   readonly canary?: Canary;
 };
 
-const MIN_CONTEXT_TOKENS = 64_000;
-/** FINROD_CONTEXT_TOKENS when it is not set; a model with a smaller window compacts where pi-durable would. */
-export const DEFAULT_CONTEXT_TOKENS = 150_000;
+const MIN_CONTEXT_TOKENS = 1_000;
+/**
+ * FINROD_CONTEXT_TOKENS when it is not set. Once the conversation passes twice this many tokens, older messages leave
+ * the model's context and the newest this many stay, so the model reads between one and two times it. A short context
+ * makes the model search its memory instead of taking what it sees for all it knows.
+ */
+export const DEFAULT_CONTEXT_TOKENS = 8_000;
 export const PROVIDERS = ["openrouter", "claude-directsdk"] as const;
 export type Provider = (typeof PROVIDERS)[number];
 
@@ -75,9 +79,8 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
   if (!Number.isInteger(idleSeconds) || idleSeconds < 1) {
     throw new Error(`FINROD_WIKI_IDLE_SECONDS must be a whole number of seconds, at least 1; got "${env.FINROD_WIKI_IDLE_SECONDS}".`);
   }
-  const contextTokens = env.FINROD_CONTEXT_TOKENS === undefined ? undefined : Number(env.FINROD_CONTEXT_TOKENS);
-  // Compaction keeps the newest 20,000 tokens and starts 32,768 tokens early, so a smaller cap would compact at every message.
-  if (contextTokens !== undefined && (!Number.isInteger(contextTokens) || contextTokens < MIN_CONTEXT_TOKENS)) {
+  const contextTokens = env.FINROD_CONTEXT_TOKENS === undefined ? DEFAULT_CONTEXT_TOKENS : Number(env.FINROD_CONTEXT_TOKENS);
+  if (!Number.isInteger(contextTokens) || contextTokens < MIN_CONTEXT_TOKENS) {
     throw new Error(`FINROD_CONTEXT_TOKENS must be a whole number of tokens, at least ${MIN_CONTEXT_TOKENS}; got "${env.FINROD_CONTEXT_TOKENS}".`);
   }
   const cleanupSeconds = Number(env.FINROD_WIKI_CLEANUP_SECONDS ?? String(7 * 24 * 3600));
@@ -102,7 +105,7 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
     model: env.FINROD_MODEL ?? (provider === "openrouter" ? "deepseek/deepseek-v4.1-flash-1017" : "sonnet"),
     wikiProvider,
     wikiModel: env.FINROD_WIKI_MODEL ?? (wikiProvider === "openrouter" ? "deepseek/deepseek-v4.1-flash-1017" : "opus"),
-    ...(contextTokens === undefined ? {} : { contextTokens }),
+    contextTokens,
     dreamIdleMs: idleSeconds * 1000,
     cleanupMs: cleanupSeconds * 1000,
     memoryPassphrase,

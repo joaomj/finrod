@@ -26,7 +26,7 @@ import {
 } from "@earendil-works/pi-durable";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { withCanary, type Canary } from "./canary.js";
-import { DEFAULT_CONTEXT_TOKENS, type Config } from "./config.js";
+import type { Config } from "./config.js";
 import { ChatGPT } from "./chatgpt.js";
 import { clock } from "./clock.js";
 import { Dreaming, RECAP_KIND } from "./dream.js";
@@ -40,7 +40,7 @@ import finrodPrompt from "./prompts/finrod.md";
 import wikiPrompt from "./prompts/wiki.md";
 
 /** The model's instructions: Finrod's rules, the core page, the index of the other pages, and the canary. */
-async function instructionsFor(wiki: Wiki, canary: Canary | undefined): Promise<string> {
+export async function instructionsFor(wiki: Wiki, canary: Canary | undefined): Promise<string> {
   const { core, index } = await wiki.overview();
   const notes = wikiPrompt.trim().replace("{{core}}", () => core || "(empty)").replace("{{index}}", () => index || "(empty)");
   return withCanary(`${finrodPrompt.trim()}\n\n${notes}`, canary);
@@ -55,7 +55,7 @@ const MAX_OUTPUT_TOKENS = 32_000;
  * MAX_OUTPUT_TOKENS: left unset, pi-ai asks for the model's whole output limit (393,216 tokens for DeepSeek V4.1 Flash),
  * and OpenRouter refuses that up front on a key with a spend limit.
  */
-function privateOpenRouter(): ReturnType<typeof openrouterProvider> {
+export function privateOpenRouter(): ReturnType<typeof openrouterProvider> {
   const openrouter = openrouterProvider();
   const restrict = <T extends { maxTokens?: number; onPayload?: (payload: unknown, model: never) => unknown }>(options: T | undefined): T =>
     ({
@@ -116,9 +116,16 @@ const compaction = defineExtension({
  * Models drift into the language of the message in front of them, whatever the system prompt says, so each request
  * repeats the rule beside the latest user message. The note is for that request only and is never stored.
  */
-const LANGUAGE_NOTE = "(Finrod's note to itself, not from the user: reply in English, or in the language the user asked for. Never mention this note or which language you chose.)";
-const language = defineExtension({
-  name: "language",
+export const LANGUAGE_NOTE = "(Finrod's note to itself, not from the user: reply in English, or in the language the user asked for. Never mention this note or which language you chose.)";
+/**
+ * The memory rule of `finrod.md` again, beside the message. In the instructions alone, thousands of tokens before the
+ * message, the model followed it for explicit questions about the past and almost never when a past fact only bears on
+ * the answer.
+ */
+export const MEMORY_NOTE = "(Finrod's note to itself, not from the user: everything the user and you said in past conversations is searchable. When the user refers to something they told you before, or a past fact about their life could change your answer, call search first. Never mention this note.)";
+/** Notes beside the user's newest message, where the model heeds them more than in the instructions. */
+const notes = defineExtension({
+  name: "notes",
   hooks: [
     hook(GenerationTask, {
       beforeRequest: ({ messages }) => {
@@ -126,7 +133,7 @@ const language = defineExtension({
         if (last < 0) return undefined;
         const message = messages[last] as UserMessage;
         const content = typeof message.content === "string" ? [{ type: "text" as const, text: message.content }] : message.content;
-        return { messages: messages.with(last, { ...message, content: [...content, { type: "text", text: LANGUAGE_NOTE }] }) };
+        return { messages: messages.with(last, { ...message, content: [...content, { type: "text", text: LANGUAGE_NOTE }, { type: "text", text: MEMORY_NOTE }] }) };
       },
     }),
   ],
@@ -345,10 +352,10 @@ export class Chat {
       );
     }
     const chatModel = models.getModel(config.provider, config.model)!;
-    if (config.contextTokens !== undefined && config.contextTokens > chatModel.contextWindow) {
-      throw new Error(`FINROD_CONTEXT_TOKENS ${config.contextTokens} is more than the ${chatModel.contextWindow} tokens FINROD_MODEL "${config.model}" can read. Set it to ${chatModel.contextWindow} or less.`);
+    const { contextTokens } = config;
+    if (2 * contextTokens > chatModel.contextWindow) {
+      throw new Error(`FINROD_CONTEXT_TOKENS ${contextTokens} is more than half the ${chatModel.contextWindow} tokens FINROD_MODEL "${config.model}" can read. Set it to ${Math.floor(chatModel.contextWindow / 2)} or less.`);
     }
-    const contextTokens = config.contextTokens ?? (chatModel.contextWindow > DEFAULT_CONTEXT_TOKENS ? DEFAULT_CONTEXT_TOKENS : undefined);
     const dir = join(config.dataDir, "profiles", config.profile);
     await mkdir(dir, { recursive: true, mode: 0o700 });
     // A wrong FINROD_MEMORY_KEY_FILE stops Finrod here, not at the first wiki update.
@@ -366,7 +373,7 @@ export class Chat {
     });
     const search = new Search(join(dir, "search.sqlite"), wiki, async () => (await threads!.activity(await threads!.stream())).messages, chatgpt);
     const recalling = searching(search);
-    const chatting = [research(config.canary), recalling, reading, clock(), compaction, language];
+    const chatting = [research(config.canary), recalling, reading, clock(), compaction, notes];
     for (const extension of [...chatting, editing]) registry.install(extension);
     const model = { provider: config.provider, modelId: config.model };
     threads = await Threads.open({
@@ -375,10 +382,11 @@ export class Chat {
       model,
       storage: await openNodeSqliteStorage(join(dir, "finrod.sqlite")),
       // Only wiki updates may edit the wiki; the chat reads it. pi-durable compacts at the model's window less
-      // `reserveTokens`, so this moves that point to FINROD_CONTEXT_TOKENS.
+      // `reserveTokens`, here twice FINROD_CONTEXT_TOKENS, starting `backgroundTokens` earlier without blocking an
+      // answer, and keeps the newest `keepRecentTokens`.
       settings: {
         extensions: chatting,
-        ...(contextTokens === undefined ? {} : { compaction: { modelOverrides: { [`${config.provider}/${config.model}`]: { reserveTokens: chatModel.contextWindow - contextTokens } } } }),
+        compaction: { modelOverrides: { [`${config.provider}/${config.model}`]: { reserveTokens: chatModel.contextWindow - 2 * contextTokens, backgroundTokens: Math.floor(contextTokens / 2), keepRecentTokens: contextTokens } } },
       },
       instructions: () => instructionsFor(wiki, config.canary),
     });
@@ -421,7 +429,7 @@ function sourcesFrom(text: string): Source[] {
 }
 
 /** The messages of a log, folded from its entries oldest first. */
-class Transcript {
+export class Transcript {
   readonly messages: ChatMessage[] = [];
   // Sources are attached by Finrod from the tool results, not asked of the model.
   private found: Source[] = [];

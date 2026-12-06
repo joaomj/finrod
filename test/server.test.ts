@@ -477,8 +477,8 @@ test("a file reaches the model, its caption beside it, but search and the log ne
   }
 });
 
-test("past the context cap, older messages leave the model's context, and search still finds them", async () => {
-  const server = await startServer(await newDataDir(), { hang: false, contextTokens: 64_000 });
+test("the model reads a short context with the memory note beside the newest message; older messages leave it, and search still finds them", async () => {
+  const server = await startServer(await newDataDir(), { hang: false, contextTokens: 8_000 });
   try {
     const id = ((await (await call(`${server.base}/api/stream`)).json()) as { id: number }).id;
     let sent = 0;
@@ -490,7 +490,8 @@ test("past the context cap, older messages leave the model's context, and search
     };
     const old = (await send("the boat is called old-marker")).find((m) => m.text === "the boat is called old-marker")!;
     assert.equal((await send("first?")).at(-1)!.text, "First: the boat is called old-marker");
-    // About 25,000 tokens, which the stub's answer repeats: past the 31,232 at which compaction starts for a cap of 64,000.
+    assert.match((await send("notes?")).at(-1)!.text, /^Notes: .*reply in English.*call search first/);
+    // About 25,000 tokens, which the stub's answer repeats: past the 12,000 at which compaction starts for 8,000.
     await send("read this", { name: "long.txt", type: "text/plain", data: Buffer.from("word ".repeat(20_000)).toString("base64") });
     let first = "";
     for (let tries = 0; tries < 3 && !first.includes("no longer shown"); tries++) first = (await send("first?")).at(-1)!.text;

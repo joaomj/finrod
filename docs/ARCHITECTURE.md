@@ -77,14 +77,25 @@ miss devices added while it was down.
 
 ## Context
 
-The stream is one conversation that never ends, so the model does not read
-all of it. When the context the model reads passes `FINROD_CONTEXT_TOKENS`
-(150,000 by default), pi-durable compacts it. Finrod sets pi-durable's
-`reserveTokens` for `FINROD_MODEL` to the model's window less that cap.
-Without the setting, a model whose window is smaller than 150,000 tokens
-compacts where pi-durable would: 16,384 tokens before the window ends.
-Compaction starts in the background 32,768 tokens before the cap, and keeps
-the newest 20,000 tokens or so word for word.
+The stream is one conversation that never ends, but the continuous chat is
+only how it looks to the user. The model reads a short part of it.
+`FINROD_CONTEXT_TOKENS`, called T here, sets that part: 8,000 tokens by
+default. Finrod sets pi-durable's compaction for `FINROD_MODEL` so that:
+
+- Compaction starts in the background when the context passes 1.5T tokens.
+- An answer waits for compaction when the context passes 2T tokens.
+- Compaction keeps the newest T tokens or so word for word.
+
+So the model reads between T and 2T tokens. With the whole conversation in
+its context, the model took what it saw for all it knew and almost never
+searched. The [memory eval](MEMORY-DECISIONS.md#evidence-from-the-memory-eval)
+measured this.
+
+Beside the user's newest message, a hook adds two notes that the model sees
+and the user does not. One asks for an answer in English. The other repeats
+the memory rule: search before answering when a past fact could change the
+answer. In the instructions alone, the model followed the memory rule for
+explicit questions about the past and rarely for anything else.
 
 Finrod writes no summary of what leaves. A `beforeCompact` hook puts a
 pointer in its place (`server/prompts/compacted.md`): the messages before
