@@ -26,6 +26,8 @@ export type Config = {
   readonly cleanupMs: number;
   /** Secrets added to every model's instructions, so their use reports a leaked prompt; none without `FINROD_CANARY_FILE`. */
   readonly canary?: Canary;
+  /** Imladris's MCP endpoint and Finrod's bearer token there; without them, messages are not copied to Imladris. */
+  readonly imladris?: { readonly url: string; readonly token: string };
 };
 
 const MIN_CONTEXT_TOKENS = 64_000;
@@ -97,6 +99,14 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
       throw new Error(`FINROD_CANARY_FILE "${env.FINROD_CANARY_FILE}" must hold a canary token of at least 16 characters with a digit, such as a Canarytokens URL or AWS key.`);
     }
   }
+  const imladrisUrl = env.FINROD_IMLADRIS_URL;
+  const imladrisToken = env.FINROD_IMLADRIS_TOKEN;
+  if (!imladrisUrl !== !imladrisToken) {
+    throw new Error("Set both FINROD_IMLADRIS_URL and FINROD_IMLADRIS_TOKEN, or neither: Finrod copies its messages to Imladris only with both.");
+  }
+  if (imladrisUrl && !URL.canParse(imladrisUrl)) {
+    throw new Error(`FINROD_IMLADRIS_URL must be Imladris's MCP endpoint, such as http://host:8765/mcp; got "${imladrisUrl}".`);
+  }
   return {
     port,
     model: env.FINROD_MODEL ?? (provider === "openrouter" ? "deepseek/deepseek-v4.1-flash-1017" : "sonnet"),
@@ -108,6 +118,7 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
     memoryPassphrase,
     gatewayToken,
     ...(canary ? { canary } : {}),
+    ...(imladrisUrl && imladrisToken ? { imladris: { url: imladrisUrl, token: imladrisToken } } : {}),
     ...(env.FINROD_TRANSCRIBE_COMMAND ? { transcribeCommand: resolve(env.FINROD_TRANSCRIBE_COMMAND) } : {}),
     dataDir: resolve(env.FINROD_DATA_DIR ?? ".finrod"),
     profile,

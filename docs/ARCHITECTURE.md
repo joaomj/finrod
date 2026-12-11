@@ -26,6 +26,7 @@ streaming, tool calls, retries, and the restart-safe log.
 | Conversations | The stream, send, answers for the gateway and its cursor, view mapping | `server/chat.ts` |
 | Wiki | The user's notes as Markdown pages, the index, change records and undo; the `read_page`, `write_page`, and `delete_page` tools | `server/wiki.ts` |
 | Search | BM25 search over past messages and wiki pages in SQLite FTS5; the `search` and `read_messages` tools | `server/search.ts` |
+| Imladris copy | Copy every message of the user's stream to Imladris, the user's store of what they said and read | `server/imladris.ts` |
 | Wiki update | After a quiet period, a separate conversation updates the wiki from the chat and reports the change | `server/dream.ts` |
 | Old memories | Read the approved memories of `memories.enc` once, for the first wiki update | `server/memories.ts` |
 | ChatGPT import | Read the user's ChatGPT history in `chatgpt/chatgpt.sqlite`, for search and the wiki | `server/chatgpt.ts` |
@@ -121,6 +122,16 @@ page but the core page with a one-line summary.
   `search.sqlite`, derived from the log and the pages: before each search it
   adds the newer messages and reads the pages again. Deleting it rebuilds it.
   Search covers the user's stream, the newest conversation.
+- **Imladris.** With `FINROD_IMLADRIS_URL` and `FINROD_IMLADRIS_TOKEN`,
+  Finrod copies every message of the user's stream with text to Imladris,
+  the user's own store of what they said and read, as items with `source`
+  `finrod`, the message number as `source_id`, and the conversation as
+  `thread`. At start it asks Imladris for the newest message it holds and
+  sends the rest, so the first start sends the whole log; then it sends
+  each message once it is committed. A failed send is retried with the
+  next message, and every minute. Imladris skips an item it already holds,
+  so a resend adds nothing. Files' contents are not sent. Finrod does not
+  read from Imladris yet.
 - **Reading.** Each message's instructions hold the core page and the index,
   not the other pages. The chat model opens a page with `read_page` when it
   needs one. It cannot change the wiki.

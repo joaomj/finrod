@@ -30,6 +30,7 @@ import { DEFAULT_CONTEXT_TOKENS, type Config } from "./config.js";
 import { ChatGPT } from "./chatgpt.js";
 import { clock } from "./clock.js";
 import { Dreaming, RECAP_KIND } from "./dream.js";
+import { Imladris, Mirror } from "./imladris.js";
 import { legacyMemories } from "./memories.js";
 import { research } from "./research.js";
 import { Search, searching } from "./search.js";
@@ -382,6 +383,7 @@ export class Chat {
       },
       instructions: () => instructionsFor(wiki, config.canary),
     });
+    if (config.imladris) await new Mirror(threads, new Imladris(config.imladris.url, config.imladris.token)).start();
     new Dreaming({ threads, wiki, canary: config.canary, model: { provider: config.wikiProvider, modelId: config.wikiModel }, extensions: [recalling, reading, editing], idleMs: config.dreamIdleMs, cleanupMs: config.cleanupMs, profileDir: dir, passphrase: config.memoryPassphrase, chatgpt }).start();
     return new Chat(threads, wiki, voice, chatModel.input.includes("image"), join(dir, "gateway-cursor.json"));
   }

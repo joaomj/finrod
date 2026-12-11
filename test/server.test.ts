@@ -6,7 +6,7 @@ import { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
 import { test } from "node:test";
 import { promisify } from "node:util";
-import { call, follow, GATEWAY_TOKEN, newDataDir, pdf, png, post, startServer, wikiChanges, type Message, type State, type WikiChange } from "./finrod.ts";
+import { call, follow, GATEWAY_TOKEN, newDataDir, pdf, png, post, startServer, stubImladris, wikiChanges, type Message, type State, type WikiChange } from "./finrod.ts";
 
 const answered = (state: State) => !state.live.busy && state.messages.some((m) => m.role === "assistant" && !m.error);
 
@@ -498,6 +498,57 @@ test("past the context cap, older messages leave the model's context, and search
 
     assert.match((await send("search: old-marker")).at(-1)!.text, new RegExp(`^Read: \\[#${old.id} .* user\\] the boat is called old-marker`));
     assert.match((await send(`around: ${old.id}`)).at(-1)!.text, /the boat is called old-marker/);
+  } finally {
+    await server.kill();
+  }
+});
+
+test("every message reaches Imladris once: the log from before it, each new one, and those sent while it was down", async () => {
+  const dir = await newDataDir();
+  const imladris = await stubImladris();
+  const until = async (what: string, done: () => boolean) => {
+    for (const end = Date.now() + 15_000; !done(); await new Promise((resolve) => setTimeout(resolve, 100))) {
+      if (Date.now() > end) throw new Error(`Timed out waiting for ${what}.`);
+    }
+  };
+  const send = async (base: string, id: number, text: string, requestId: string) => {
+    const watching = follow(base, id, (state) => !state.live.busy && state.messages.at(-2)?.text === text && state.messages.at(-1)?.role === "assistant");
+    await post(base, `/api/conversations/${id}/messages`, { text, requestId });
+    return (await watching).at(-1)!.messages;
+  };
+
+  const before = await startServer(dir, { hang: false });
+  const id = ((await (await call(`${before.base}/api/stream`)).json()) as { id: number }).id;
+  const said = await send(before.base, id, "said before Imladris", "request-0801");
+  await before.kill();
+
+  let server = await startServer(dir, { hang: false, imladris: imladris.url });
+  try {
+    await until("the log to reach Imladris", () => imladris.items.length === 2);
+    assert.deepEqual(
+      imladris.items.map(({ source, source_id, author, at, thread, text }) => ({ source, source_id, author, at, thread, text })),
+      said.map((message) => ({ source: "finrod", source_id: String(message.id), author: message.role === "user" ? "me" : "finrod", at: new Date((message as Message & { at: number }).at).toISOString(), thread: String(id), text: message.text })),
+    );
+
+    await send(server.base, id, "said with Imladris", "request-0802");
+    await until("the new message to reach Imladris", () => imladris.items.length === 4);
+
+    imladris.down = true;
+    await send(server.base, id, "secret-said-while-down", "request-0803");
+    imladris.down = false;
+    await send(server.base, id, "said after Imladris came back", "request-0804");
+    await until("the messages from while it was down to reach Imladris", () => imladris.items.length === 8);
+    assert.match(server.output(), /Copying messages to Imladris failed: Imladris answered sql with HTTP 503|Copying messages to Imladris failed: Imladris answered append with HTTP 503/);
+    assert.ok(!server.output().includes("secret-said-while-down"), "the failure's log holds no message");
+    await server.kill();
+
+    const appends = imladris.appends;
+    const queries = imladris.queries;
+    server = await startServer(dir, { hang: false, imladris: imladris.url });
+    await until("Finrod to ask Imladris what it holds", () => imladris.queries > queries);
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    assert.equal(imladris.appends, appends, "a restart sends nothing Imladris already holds");
+    assert.deepEqual(imladris.items.map((item) => Number(item.source_id)), [...imladris.items.map((item) => Number(item.source_id))].sort((a, b) => a - b), "messages arrive oldest first");
   } finally {
     await server.kill();
   }

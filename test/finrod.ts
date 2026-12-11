@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
 import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { createServer as createHttpServer, type Server as HttpServer } from "node:http";
 import { createServer } from "node:net";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -18,11 +19,45 @@ export function call(url: string, init: RequestInit = {}) {
   return fetch(url, { ...init, headers: { authorization: `Bearer ${GATEWAY_TOKEN}`, ...(init.headers as Record<string, string>) } });
 }
 
+const IMLADRIS_TOKEN = "test-imladris-token";
+export type ImladrisItem = { source: string; source_id: string; author: string; at: string; thread: string; text: string };
+
+/**
+ * A stand-in for Imladris: `append` keeps each new item once, as the real store does, and `sql` answers only the
+ * newest-message query Finrod asks. While `down`, it answers HTTP 503.
+ */
+export async function stubImladris() {
+  const stub = { url: "", items: [] as ImladrisItem[], appends: 0, queries: 0, down: false };
+  const server = createHttpServer(async (request, response) => {
+    let body = "";
+    for await (const chunk of request) body += chunk;
+    const reply = (result: unknown) => response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ jsonrpc: "2.0", id: 1, result: { content: [], structuredContent: result } }));
+    if (stub.down) return response.writeHead(503).end();
+    if (request.headers.authorization !== `Bearer ${IMLADRIS_TOKEN}`) return response.writeHead(401).end();
+    const { name, arguments: args } = JSON.parse(body).params as { name: string; arguments: { items: ImladrisItem[]; params: string[] } };
+    if (name === "append") {
+      stub.appends++;
+      const fresh = args.items.filter((item) => !stub.items.some((kept) => kept.source_id === item.source_id && kept.text === item.text));
+      stub.items.push(...fresh);
+      return reply({ added: fresh.length, skipped: args.items.length - fresh.length });
+    }
+    stub.queries++;
+    const ids = stub.items.filter((item) => item.thread === args.params[0]).map((item) => Number(item.source_id));
+    return reply({ columns: ["max"], rows: [[ids.length ? Math.max(...ids) : null]], cut: null });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  stub.url = `http://127.0.0.1:${(server.address() as { port: number }).port}/mcp`;
+  stubs.push(server);
+  return stub;
+}
+
+const stubs: HttpServer[] = [];
 const dataDirs: string[] = [];
 const servers: ChildProcess[] = [];
 
 after(async () => {
   for (const server of servers) server.kill("SIGKILL");
+  for (const stub of stubs) stub.close();
   await Promise.all(dataDirs.map((dir) => rm(dir, { recursive: true, force: true })));
 });
 
@@ -45,7 +80,7 @@ export async function freePort(): Promise<number> {
  * Start the built server on `dataDir` with the OpenRouter stub preloaded, or, with `live`, on the real Claude models
  * through the Claude Code login on this machine. The wiki waits an hour unless told otherwise.
  */
-export async function startServer(dataDir: string, options: { hang: boolean; live?: boolean; model?: string; wikiModel?: string; wikiIdleSeconds?: number; wikiCleanupSeconds?: number; port?: number; canaryFile?: string; contextTokens?: number }) {
+export async function startServer(dataDir: string, options: { hang: boolean; live?: boolean; model?: string; wikiModel?: string; wikiIdleSeconds?: number; wikiCleanupSeconds?: number; port?: number; canaryFile?: string; contextTokens?: number; imladris?: string }) {
   const port = options.port ?? (await freePort());
   const provider = options.live
     ? { FINROD_PROVIDER: "claude-directsdk", FINROD_WIKI_PROVIDER: "claude-directsdk", CLAUDE_DIRECTSDK_COMMAND: join(homedir(), ".local", "bin", "claude"), DISABLE_AUTOUPDATER: "1" }
@@ -60,6 +95,7 @@ export async function startServer(dataDir: string, options: { hang: boolean; liv
       ...(options.wikiModel ? { FINROD_WIKI_MODEL: options.wikiModel } : {}),
       ...(options.canaryFile ? { FINROD_CANARY_FILE: options.canaryFile } : {}),
       ...(options.contextTokens ? { FINROD_CONTEXT_TOKENS: String(options.contextTokens) } : {}),
+      ...(options.imladris ? { FINROD_IMLADRIS_URL: options.imladris, FINROD_IMLADRIS_TOKEN: IMLADRIS_TOKEN } : {}),
       FINROD_GATEWAY_TOKEN: GATEWAY_TOKEN,
       FINROD_TRANSCRIBE_COMMAND: "test/stub-transcribe.mjs",
       FINROD_MEMORY_KEY_FILE: join(dataDir, "memory-key"),

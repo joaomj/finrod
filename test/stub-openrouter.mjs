@@ -7,6 +7,7 @@
 // import, adds X to the core page, "remova A1" removes from it the fact the recap in the input numbers A1,
 // "note <page>: X" writes X to that page, "unsourced <page>: X" writes X without its source, which Finrod must
 // refuse, and "cite <sources> <page>: X" writes X to that page citing <sources> instead of the message itself. Memories from before the wiki go to the core page. A cleanup removes the core facts that start with "stale:".
+// Requests to FINROD_IMLADRIS_URL, the test's Imladris stand-in, pass through.
 // FINROD_STUB_HANG=1 makes an answer stop after its first words and never finish, as when the process dies mid-answer.
 // "fetch: <url>" makes it call web_fetch. "first?" answers with the start of the first user message the model was given,
 // which shows what compaction left. Each answer reports as many tokens as a quarter of the characters of the request and of the answer. A request that does not demand zero data retention and no data collection is
@@ -66,8 +67,11 @@ function chatTool(asked) {
   return [];
 }
 
+const realFetch = globalThis.fetch;
 globalThis.fetch = async (input, init) => {
   const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+  // The test's own Imladris stand-in, on this machine.
+  if (process.env.FINROD_IMLADRIS_URL && url === process.env.FINROD_IMLADRIS_URL) return realFetch(input, init);
   if (!url.startsWith("https://openrouter.ai/api/v1/chat/completions")) {
     throw new Error(`Test stub: unexpected network request to ${url}`);
   }

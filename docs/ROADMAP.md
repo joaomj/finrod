@@ -32,6 +32,11 @@ reply only when it is relevant to the current topic. One idea to
 evaluate: a proxy or MCP server that searches past conversations on
 request, instead of loading them into the prompt.
 
+In progress: Imladris, the user's store of what they said and read, is
+that server. Finrod copies its messages there
+(`server/imladris.ts`). Next: search them there instead of in
+`search.sqlite`, and measure recall with the memory eval.
+
 ### Subscriptions as model providers
 
 Finrod updates its wiki through the Claude subscription with

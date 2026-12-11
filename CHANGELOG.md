@@ -4,6 +4,10 @@ This file records user-facing changes.
 
 ## [Unreleased]
 
+### Added
+
+- Finrod copies every message of your conversation to Imladris, your store of what you said and read, when `FINROD_IMLADRIS_URL` and `FINROD_IMLADRIS_TOKEN` are set. The first start sends the whole conversation; after that, each message follows once it is saved, and messages sent while Imladris was unreachable follow when it is back. File contents stay out.
+
 ## [0.16.3] - 2026-12-12
 
 ### Fixed
