@@ -3,14 +3,19 @@ Description=Finrod chat server
 # Finrod's data is the mount that finrod-data.service holds; Finrod stops with it.
 BindsTo=finrod-data.service
 After=finrod-data.service
+# A crash loop, such as a bad setting, stops after 5 starts in 10 minutes instead of
+# restarting forever. Fix the cause, then run: systemctl --user reset-failed finrod.service && systemctl --user start finrod.service
+StartLimitIntervalSec=600
+StartLimitBurst=5
 
 [Service]
 WorkingDirectory=%h/.local/share/finrod/current
 EnvironmentFile=%h/.local/share/finrod/finrod.env
 # The OpenRouter key, which finrod-data-unlock reads from Proton Pass into memory; it overrides any in finrod.env.
 EnvironmentFile=%t/finrod/openrouter.env
+# Imladris's address and Finrod's two tokens there, which finrod-data-unlock reads from Proton Pass into memory.
+EnvironmentFile=%t/finrod/imladris.env
 Environment=FINROD_DATA_DIR=%h/.local/share/finrod/data
-Environment=FINROD_MEMORY_KEY_FILE=%t/finrod/passphrase
 ExecStart=%h/.local/opt/node/bin/node dist/server/main.js
 Restart=on-failure
 RestartSec=5

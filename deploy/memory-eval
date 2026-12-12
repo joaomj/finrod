@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Run the memory eval on the server with the OpenRouter key of the Proton Pass item finrod-eval, read with Finrod's
-# sealed agent token. The key lives only in this process's environment. Output goes to the terminal and to
+# sealed agent token, and the Imladris address and tokens that finrod-data.service wrote for Finrod. The key lives only
+# in this process's environment. Output goes to the terminal and to
 # <profile>/evals/memory/logs/. Usage: deploy/memory-eval <arguments of dist/memory-eval.js>, such as: deploy/memory-eval snapshot
 set -euo pipefail
 
@@ -15,8 +16,15 @@ export PATH=$HOME/.local/bin:$PATH
 mountpoint -q "$ROOT/data" || { echo "The encrypted data folder $ROOT/data is not mounted; start finrod-data.service." >&2; exit 1; }
 [[ -f $EVAL_JS ]] || { echo "No eval build at $EVAL_JS; set FINROD_EVAL_JS or install a release with dist/memory-eval.js." >&2; exit 1; }
 
-# The snapshot and the golden review read only local data and need no key.
-if [[ ${1:-} != snapshot && "${1:-} ${2:-}" != "golden review" && "${1:-} ${2:-}" != "golden freeze" ]]; then
+# The snapshot reads only local data and needs no key.
+if [[ ${1:-} != snapshot ]]; then
+  imladris_env=/run/user/$(id -u)/finrod/imladris.env
+  [[ -r $imladris_env ]] || { echo "No $imladris_env; start finrod-data.service, which writes Finrod's Imladris address and tokens there." >&2; exit 1; }
+  set -a
+  # shellcheck source=/dev/null
+  . "$imladris_env"
+  set +a
+
   session=$(mktemp -d -p "/run/user/$(id -u)")
   trap 'pass-cli logout >/dev/null 2>&1 || true; rm -rf "$session"' EXIT
   export PROTON_PASS_SESSION_DIR=$session PROTON_PASS_KEY_PROVIDER=env
@@ -40,6 +48,4 @@ logs=$PROFILE/evals/memory/logs
 mkdir -p -m 700 "$logs"
 log=$logs/$(date -u +%Y%m%dT%H%M%SZ)-${1:-none}.log
 echo "Logging to $log" >&2
-# The review is interactive, so its output is not piped through tee.
-if [[ "${1:-} ${2:-}" == "golden review" ]]; then exec "$NODE" "$EVAL_JS" --profile "$PROFILE" "$@"; fi
 "$NODE" "$EVAL_JS" --profile "$PROFILE" "$@" 2>&1 | tee "$log"

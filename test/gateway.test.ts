@@ -253,3 +253,12 @@ test("an answer too large for one Matrix message arrives whole, in parts that ea
   assert.equal(withoutFences(answer.join("\n")), withoutFences(`Stub answer to: ${question}`), "nothing is lost or repeated");
 });
 
+
+test("a link to an address nobody sent arrives as code, which Element does not link; one the user sent stays a link", { timeout: 60_000 }, async () => {
+  await bob.client.sendTextMessage(rooms.bob, "link? https://seen.example/a");
+  const html = String((await bob.reply(rooms.bob, /^Links: /)).getContent().formatted_body);
+  assert.match(html, /<a href="https:\/\/seen\.example\/a">/);
+  assert.doesNotMatch(html, /href="https:\/\/unseen/);
+  assert.match(html, /<code>https:\/\/unseen\.example\/steal\?d=1<\/code>/);
+  assert.match(html, /docs <code>https:\/\/unseen\.example\/docs<\/code>/);
+});

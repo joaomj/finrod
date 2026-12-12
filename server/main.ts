@@ -127,13 +127,6 @@ async function api(request: IncomingMessage, response: ServerResponse, path: str
     await chat.threads.note(NOTICE_KIND, text, requestId);
     return json(response, 202, {});
   }
-  const change = /^\/api\/wiki\/changes\/(\d+)\/undo$/.exec(path);
-  if (change) {
-    if (request.method !== "POST") throw new HttpError(405, "Method not allowed.");
-    const restored = await chat.wiki.undo(Number(change[1]));
-    if (restored === undefined) throw new HttpError(404, "Wiki change not found.");
-    return json(response, 200, { restored });
-  }
   const match = /^\/api\/conversations\/(\d+)\/(messages|events)$/.exec(path);
   if (!match) throw new HttpError(404, "Not found.");
   const id = Number(match[1]);
@@ -165,7 +158,7 @@ const server = createServer(async (request, response) => {
 });
 
 server.listen(config.port, "127.0.0.1", () => {
-  console.log(`Finrod listening on http://127.0.0.1:${config.port} (profile ${config.profile}, chat ${config.provider}/${config.model}, wiki ${config.wikiProvider}/${config.wikiModel})`);
+  console.log(`Finrod listening on http://127.0.0.1:${config.port} (profile ${config.profile}, chat ${config.provider}/${config.model}, memory ${config.imladris ? `in Imladris, library ${config.imladris.libraryToken ? "on" : "off"}` : "off"})`);
 });
 
 for (const signal of ["SIGINT", "SIGTERM"] as const) {

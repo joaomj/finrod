@@ -40,6 +40,36 @@ const sdk = await import("matrix-js-sdk");
 ((await import("matrix-js-sdk/lib/logger.js")).logger as unknown as { setLevel(level: string): void }).setLevel("warn");
 
 const markdown = new MarkdownIt({ linkify: true });
+/**
+ * Links to addresses that appeared nowhere in the conversation become inline code: Element links no text in code, so an
+ * address an injected instruction made up, which may carry the user's data, opens only if the user copies it.
+ */
+markdown.core.ruler.push("unseen", (state) => {
+  const unseen = (state.env as { unseen?: ReadonlySet<string> }).unseen;
+  if (!unseen?.size) return;
+  const code = (content: string) => Object.assign(new state.Token("code_inline", "code", 0), { content, markup: "`" });
+  for (const block of state.tokens) {
+    if (block.type !== "inline" || !block.children) continue;
+    const kept: typeof block.children = [];
+    let link: { href: string; bare: boolean; text: string } | undefined;
+    for (const token of block.children) {
+      const href = String(token.attrGet("href") ?? "");
+      if (token.type === "link_open" && href && unseen.has(href)) {
+        // A bare address is its own text; a titled link keeps its title, its address after it.
+        link = { href, bare: token.markup === "linkify" || token.markup === "autolink", text: "" };
+      } else if (link && token.type === "link_close") {
+        if (!link.bare) kept.push(Object.assign(new state.Token("text", "", 0), { content: " " }));
+        kept.push(code(link.bare ? link.text : link.href));
+        link = undefined;
+      } else if (link?.bare) {
+        link.text += token.content;
+      } else {
+        kept.push(token);
+      }
+    }
+    block.children = kept;
+  }
+});
 const log = (...parts: unknown[]) => console.log(...parts);
 
 type Login = { userId: string; deviceId: string; accessToken: string };
@@ -239,7 +269,7 @@ async function deliverMessage(user: string, roomId: string, event: InstanceType<
   for (const mark of marks ?? []) await client.redactEvent(roomId, mark.getId()!);
 }
 
-type Answer = { id: number; text: string; error?: string };
+type Answer = { id: number; text: string; error?: string; unseen?: string[] };
 
 // Synapse refuses events over 65,536 bytes, and encryption grows the body and its HTML by about a third.
 const MESSAGE_BYTES = 40_000;
@@ -296,7 +326,8 @@ async function deliver(user: string) {
   for (const answer of answers) {
     try {
       const text = answer.text || `(${answer.error ?? "No answer."})`;
-      for (const part of parts(text)) await client.sendHtmlMessage(roomId, part, markdown.render(part));
+      const unseen = new Set((answer.unseen ?? []).map((url) => markdown.normalizeLink(url)));
+      for (const part of parts(text)) await client.sendHtmlMessage(roomId, part, markdown.render(part, { unseen }));
     } catch (error) {
       // An answer Synapse refuses would hold every later answer back, so the user gets a notice in its place.
       if (!refused(error)) throw error;

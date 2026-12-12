@@ -29,18 +29,16 @@ is wrong. The error names the setting and how to fix it.
 
 | Setting | Required | Default | Meaning |
 | --- | --- | --- | --- |
-| `OPENROUTER_API_KEY` | When either provider is `openrouter` | None | OpenRouter API key. On the server, `finrod-data.service` reads it from Proton Pass; leave it out of `finrod.env`. Each request asks for at most 32,000 output tokens, so a key with a spend limit works |
+| `OPENROUTER_API_KEY` | When `FINROD_PROVIDER` is `openrouter` | None | OpenRouter API key. On the server, `finrod-data.service` reads it from Proton Pass; leave it out of `finrod.env`. Each request asks for at most 32,000 output tokens, so a key with a spend limit works |
 | `FINROD_PROVIDER` | No | `openrouter` | Where the chat's answers come from: `openrouter`, or `claude-directsdk` for the Claude Code login on the server; see [Claude subscription](#claude-subscription) |
-| `FINROD_WIKI_PROVIDER` | No | `claude-directsdk` | Where wiki updates and cleanups run: `openrouter` or `claude-directsdk` |
 | `FINROD_GATEWAY_TOKEN` | Yes | None | Secret the gateway sends with every request, at least 32 characters. Create it with `openssl rand -hex 32` |
 | `FINROD_TRANSCRIBE_COMMAND` | For voice | None | Executable that gets `AUDIO` and prints `{"duration", "segments": [{"start", "end", "text"}]}`. On the server: `/home/joao/.local/share/finrod/current/deploy/stt/transcribe`; see [Voice](#voice) |
 | `FINROD_CANARY_FILE` | No | None | File with canary tokens, such as a Canarytokens URL or AWS key. Finrod adds its text to every model's instructions, so an alert from a token reports a leaked prompt; see [Canary](#canary) |
-| `FINROD_MEMORY_KEY_FILE` | Yes | None | File with the passphrase, at least 16 characters, of `memories.enc`, the memories approved before the wiki. Finrod moves them into the wiki once and renames the file `memories.enc.imported`. `finrod.service` sets it; see [Encrypted data](#encrypted-data) |
-| `FINROD_WIKI_MODEL` | No | `opus` with `claude-directsdk`, `deepseek/deepseek-v4.1-flash-1017` with `openrouter` | Model ID, from `FINROD_WIKI_PROVIDER`, that updates the wiki. Updates run after the conversation, so a slower, stronger model costs no wait |
-| `FINROD_WIKI_CLEANUP_SECONDS` | No | `604800` (7 days) | How often Finrod checks the whole wiki against its sources, merges, and prunes. A cleanup also waits for a quiet chat |
-| `FINROD_WIKI_IDLE_SECONDS` | No | `1800` | How long the chat stays quiet before Finrod updates the wiki from it |
+| `FINROD_IMLADRIS_URL` | No | None | Imladris's MCP endpoint, such as `http://<server>:8765/mcp`. With `FINROD_IMLADRIS_TOKEN`, Imladris is Finrod's memory: Finrod copies every message there and reads it back with `memory`; set both or neither. Without them, Finrod remembers only what its context holds. On the server, `finrod-data.service` reads them and the library token from the Proton Pass item `imladris-token-finrod`; leave them out of `finrod.env`. See [Architecture](ARCHITECTURE.md#memory) |
+| `FINROD_IMLADRIS_TOKEN` | With `FINROD_IMLADRIS_URL` | None | Finrod's Imladris token, with `read` and `write` access, the `trusted` read scope, and the writes it makes, created with `imladris token-add finrod --access read,write --reads trusted --writes finrod:me,finrod:finrod,finrod:other,chatgpt:me,chatgpt:other` |
+| `FINROD_IMLADRIS_LIBRARY_TOKEN` | No | None | A read-only Imladris token for the `library` tool, which reads every row, also text by strangers, created with `imladris token-add finrod-library --access read --reads all`. Without it, there is no `library`. On the server, the `library` field of `imladris-token-finrod` |
 | `FINROD_MODEL` | No | `deepseek/deepseek-v4.1-flash-1017` with `openrouter`, `sonnet` with `claude-directsdk` | Model ID of the chat, in the catalog of `FINROD_PROVIDER` |
-| `FINROD_CONTEXT_TOKENS` | No | `8000` | T, the newest tokens of conversation that the chat model keeps word for word: at least 1,000 and at most half the model's window. When the conversation passes 2T tokens, older messages leave the model's context, and it finds them with search. See [Architecture](ARCHITECTURE.md#context) |
+| `FINROD_CONTEXT_TOKENS` | No | `150000`; for a model with a smaller window, pi-durable's own limit | Most tokens of conversation the chat model reads, at least 64,000 and at most the model's window. Older messages leave its context, and it finds them with `memory`; see [Architecture](ARCHITECTURE.md#context) |
 | `FINROD_PORT` | No | `8787` | Port on `127.0.0.1` |
 | `FINROD_DATA_DIR` | No | `.finrod` | Data directory; the service sets it |
 | `FINROD_PROFILE` | No | `default` | Profile name: lowercase letters, digits, hyphens |
@@ -115,15 +113,16 @@ Success: `finrod-update` prints `Finrod vX.Y.Z is installed and answering.`
 
 ## Encrypted data
 
-All of Finrod's data, chats, the wiki, and recordings in progress, is in a
+All of Finrod's data, chats, the ChatGPT import, and recordings in progress, is in a
 gocryptfs folder, `~/.local/share/finrod/data.crypt`. The files on disk and
 in the cloud backup are always encrypted. Finrod sees them in plain form
 only at `data/`, while it runs.
 
 The passphrase is the `secret key` field of the Proton Pass item
 `finrod-joao-encryption-key`, and it is nowhere on the server's disk. The
-OpenRouter key, the `api-key` field of `finrod-llm-key`, is not either. The
-agent token sees these two items only, through item shares, so the scripts
+OpenRouter key, the `api-key` field of `finrod-llm-key`, is not either, nor
+Finrod's Imladris address and two tokens, the `URL`, `password`, and
+`library` fields of `imladris-token-finrod`. The agent token sees these three items only, through item shares, so the scripts
 find them by title, not through the `minipc` vault.
 
 `finrod.service` needs `finrod-data.service`, which holds the mount. When it
@@ -131,11 +130,12 @@ starts, `finrod-data-unlock` (`deploy/data-unlock`):
 
 1. Logs in to Proton Pass with an agent token, in a throwaway session in
    `$XDG_RUNTIME_DIR/finrod/`, which is in memory.
-2. Reads the passphrase and the OpenRouter key, and logs out.
+2. Reads the passphrase, the OpenRouter key, and the Imladris address and
+   tokens, and logs out.
 3. Mounts `data.crypt` at `data/`, and leaves the passphrase in the same
-   runtime folder for `memories.enc`, the memory file of versions before
-   the wiki, which is also encrypted with it (AES-256-GCM, key from scrypt).
-   The key goes to `openrouter.env` there, which `finrod.service` loads.
+   runtime folder for the backup's restore check. The key goes to
+   `openrouter.env` there, and the Imladris address and tokens to
+   `imladris.env`; `finrod.service` loads both.
 
 A restart of Finrod keeps the mount. When `finrod-data.service` stops,
 systemd stops Finrod, unmounts the folder, and deletes the runtime folder.
@@ -143,7 +143,7 @@ Finrod cannot start when Proton Pass is unreachable.
 
 The agent token is sealed to this machine with `systemd-creds`
 (`pass-token.cred`), so a copy of the disk cannot use it. Give it read
-access to those two items only, and revoke it in Proton Pass if the server
+access to those three items only, and revoke it in Proton Pass if the server
 is lost.
 
 ### Set up
@@ -156,6 +156,7 @@ is lost.
    pass-cli agent create finrod-minipc --expiration 1y
    pass-cli agent access grant finrod-minipc --vault-name minipc --item-title finrod-joao-encryption-key --role viewer
    pass-cli agent access grant finrod-minipc --vault-name minipc --item-title finrod-llm-key --role viewer
+   pass-cli agent access grant finrod-minipc --vault-name minipc --item-title imladris-token-finrod --role viewer
    ```
 
 3. On the server, run `~/.local/share/finrod/current/deploy/data-encrypt` and
@@ -188,10 +189,9 @@ To check by hand, run the command on an audio file inside
 
 ## Claude subscription
 
-Wiki updates run through the Claude Code executable and its login on the
-server, on the paid Claude plan, unless `FINROD_WIKI_PROVIDER=openrouter`.
-With `FINROD_PROVIDER=claude-directsdk`, the chat does too, instead of
-OpenRouter. One `claude` process serves each conversation. Research still
+With `FINROD_PROVIDER=claude-directsdk`, the chat runs through the Claude
+Code executable and its login on the server, on the paid Claude plan,
+instead of OpenRouter. One `claude` process serves each conversation. Research still
 uses Exa.
 
 Claude Code is pinned, because the Agent SDK inside Finrod reads Claude
@@ -234,7 +234,7 @@ itself.
 5. Run `systemctl --user restart finrod.service`.
 
 Success: `journalctl --user -u finrod.service` shows
-`Finrod listening on ... (profile default, chat claude-directsdk/sonnet, wiki claude-directsdk/opus)`,
+`Finrod listening on ... (profile default, chat claude-directsdk/sonnet, memory in Imladris, library on)`,
 and Finrod answers in Element.
 
 To move the chat back to OpenRouter, remove `FINROD_PROVIDER` and restart
@@ -271,6 +271,13 @@ tailscale ssh <user>@<server> finrod-update
 
 Only one update runs at a time. Node updates are manual.
 
+`finrod-update` restarts only `finrod.service`, so the secrets that
+`finrod-data-unlock` read at the last start of `finrod-data.service` stay.
+A release that needs a new secret, or changes `deploy/data-unlock`, takes
+effect only after `systemctl --user restart finrod-data.service
+finrod.service`, which also remounts the data folder; its changelog entry
+says so.
+
 A restart loses no saved message; an answer cut off by the restart shows as
 interrupted.
 
@@ -285,9 +292,10 @@ runs npm or builds anything.
 
 `data/profiles/default/chatgpt/` holds the user's ChatGPT conversations
 (`chatgpt.sqlite`) and their recordings (`audio/`), imported once from
-ChatGPT's data export. Finrod finds the folder at start. Search then covers
-the import, and wiki updates read what the user wrote there. The next weekly
-recap lists what they learned.
+ChatGPT's data export. Finrod finds the folder at start and copies the
+import to Imladris once, as described in
+[Architecture](ARCHITECTURE.md#memory). `memory` then finds what the user
+wrote there, and `library` also ChatGPT's answers.
 
 The import takes conversations and recordings only. ChatGPT's saved memories
 are not imported, and neither are images.
@@ -319,146 +327,82 @@ the host's `python3`, and it transcribes the recordings with
 
 ### Roll back
 
-Make a [backup](#backup-and-restore) before the import; restoring it is the
-complete rollback. To undo only the import and keep everything since:
-
-1. Undo the wiki updates that read the import, newest first. `dream.json`
-   lists them in `chatgptChanges`. An update that changed no page has
-   nothing to undo and returns 404.
-
-   ```sh
-   set -a; . ~/.local/share/finrod/finrod.env; set +a
-   profile=~/.local/share/finrod/data/profiles/default
-   for id in $(~/.local/opt/node/bin/node -p "require('$profile/dream.json').chatgptChanges.reverse().join(' ')"); do
-     printf 'header = "Authorization: Bearer %s"\n' "$FINROD_GATEWAY_TOKEN" |
-       curl -sS -K - -X POST "http://127.0.0.1:${FINROD_PORT:-8787}/api/wiki/changes/$id/undo"; echo
-   done
-   ```
-
-   A page changed again after an update keeps the newer version.
-2. Stop Finrod, delete the folder, and start Finrod. At start, search drops
-   the import's messages, and updates stop reading it.
-
-   ```sh
-   systemctl --user stop finrod.service
-   rm -r ~/.local/share/finrod/data/profiles/default/chatgpt
-   systemctl --user start finrod.service
-   ```
-
-## Wiki history
-
-The wiki folder, `data/profiles/default/wiki/`, is a Git repository with no
-remote, so its history stays in the encrypted folder and in its backups.
-Finrod commits each update, each undo, and, at start, what changed while it
-was stopped. Git must be installed.
-
-To read the history on the server:
+Imladris never deletes a row, so what Finrod copied there stays. To stop
+Finrod from copying an import, stop Finrod, delete the folder, and start
+Finrod:
 
 ```sh
-cd ~/.local/share/finrod/data/profiles/default/wiki
-git log --stat          # every update, newest first
-git log -p core.md      # how one page changed
-```
-
-To correct a page by hand, stop Finrod, edit the page, and start Finrod; the
-edit becomes a commit. To take back an update, use its ID from the commit
-subject with `POST /api/wiki/changes/<id>/undo`, as in
-[Roll back](#roll-back); the undo is also a commit.
-
-## Wiki evaluation
-
-`data/profiles/default/evals/recaps/` holds the user's verdicts on the facts
-of past recaps: one JSON file per recap, named by the recap's entry number.
-Each fact has its label, `kept` or `removed`, and the text of the messages it
-cites. The files are the user's data, so they stay in the encrypted folder and
-never in Git.
-
-`dist/wiki-eval.js` asks the wiki model, with the instructions in
-`server/prompts/wiki-schema.md`, whether it keeps each labelled fact. It
-reports how many facts the user removed it would still keep, and how many the
-user kept it would drop, by fact number only. It changes no page. Run it after
-each change to the wiki's instructions, from a build of that change, such as
-the one `scripts/server-test.sh` leaves in `~/finrod-dev`:
-
-```sh
-cd ~/finrod-dev
-CLAUDE_DIRECTSDK_COMMAND=$HOME/.local/bin/claude node dist/wiki-eval.js \
-  ~/.local/share/finrod/data/profiles/default/evals/recaps/*.json
-```
-
-It runs on `FINROD_WIKI_MODEL`, `opus` by default, through the server's
-Claude Code login, one session per page, so it uses subscription quota.
-
-To add a recap, write its file with `recap`, `facts`, and each fact's `id`,
-`page`, `fact`, `source`, and `label` from the user's replies, then add the
-cited texts from the laptop:
-
-```sh
-ssh <user>@<server> 'cd ~/.local/share/finrod/data/profiles/default && python3 - evals/recaps/<recap>.json' < scripts/recap-sources.py
+systemctl --user stop finrod.service
+rm -r ~/.local/share/finrod/data/profiles/default/chatgpt
+systemctl --user start finrod.service
 ```
 
 ## Memory evaluation
 
 The memory eval measures two things for the chat model:
 
-- **Trigger.** It checks whether the model calls a memory tool when a
-  message needs a past fact.
-- **Retrieval.** It checks whether search returns the message that says
+- **Trigger.** It checks whether the model calls `memory` or `library` when
+  a message needs a past fact.
+- **Retrieval.** It checks whether the query returns the message that says
   the fact, measured by hit@5, MRR@10, and strict precision@5.
 
-The eval runs outside Finrod on a snapshot of the profile. It never writes to
-`finrod.sqlite` or to the chat. Everything that it writes stays in
+The eval runs outside Finrod, with Finrod's instructions and tools, on a
+snapshot of the stream. `memory` and `library` query the live Imladris with
+Finrod's tokens; the web tools answer with a stub. The eval never writes to
+`finrod.sqlite`, the chat, or Imladris. Everything that it writes stays in
 `data/profiles/default/evals/memory/`, in the encrypted folder, and never
 in Git:
 
 | Path | Content |
 | --- | --- |
-| `snapshots/<id>/` | The stream as messages and a copy of the wiki pages. The ID is a hash of the content. |
-| `golden/draft.jsonl`, `golden/review.jsonl` | The drafted probes and the verdicts on them, from the judge or the user. |
-| `golden/judge.jsonl` | The judge model's decision and reasons for each probe. |
-| `golden/golden-v<N>.jsonl` | The frozen golden set and its SHA-256. A version never changes. |
-| `runs/<time>-<commit>-<model>-context<N>/` | `config.json`, `smoke.jsonl`, `events.jsonl`, `baseline.jsonl`, `metrics.json`, and `summary.txt`. |
+| `snapshots/<id>/` | The stream as messages, put before each probe as history. The ID is a hash of the content. |
+| `golden/golden-v<N>.jsonl` | The frozen golden set and its SHA-256. A version never changes. Version 1 was drawn from the wiki before it was removed. |
+| `runs/<time>-<commit>-<model>-context<N>/` | `config.json`, `instructions.md`, `smoke.jsonl`, `events.jsonl`, `metrics.json`, and `summary.txt`. |
 | `logs/` | The output of each command. |
 
-Each probe keeps the fact and the text of the messages that it cites. The
-golden set stays valid if the wiki is deleted.
+Each probe keeps the fact and the text of the messages that it cites, as
+`#123` for the stream and `#c123` for the ChatGPT import. A run first looks
+these messages up in Imladris and stops, before any model request, if one is
+missing. A row of a query's result counts as a cited message when it names
+it by `source` and `source_id`, by `source_id` alone, by Imladris's `id`, or
+by a passage of its text. `unnamed rows` reports the share of rows named in
+none of these ways; such a row is scored as a miss.
 
-`deploy/memory-eval` runs `dist/memory-eval.js`. It reads the
-OpenRouter key from the Proton Pass item `finrod-eval` with Finrod's sealed
-agent token, so the agent token needs viewer access to that item. On the
-server, run these commands in order:
+`deploy/memory-eval` runs `dist/memory-eval.js`. It reads the OpenRouter key
+from the Proton Pass item `finrod-eval` with Finrod's sealed agent token, so
+the agent token needs viewer access to that item. It reads the Imladris
+address and tokens from the file that `finrod-data.service` writes for
+Finrod. On the server:
 
 ```sh
 cd ~/.local/share/finrod/current
-deploy/memory-eval snapshot                  # prints <snapshot>
-deploy/memory-eval golden draft <snapshot>   # one probe per wiki fact
-deploy/memory-eval golden judge              # a judge model decides the clear probes
-deploy/memory-eval golden review             # interactive; q stops, a rerun resumes
-deploy/memory-eval golden freeze 1
+deploy/memory-eval snapshot                  # prints <snapshot>; costs nothing
 deploy/memory-eval run <snapshot> \
-  ~/.local/share/finrod/data/profiles/default/evals/memory/golden/golden-v1.jsonl
+  ~/.local/share/finrod/data/profiles/default/evals/memory/golden/golden-v1.jsonl \
+  --context-tokens 20000 --note --reminder
 ```
 
-The run compares the `push` arm, which is Finrod today with the core page
-and the index in the prompt, with the `pull` arm, which has no wiki and only
-search. It also scores the probe text as a search query without a model. The
-chat model is `deepseek/deepseek-v4.1-flash-1017` at temperature 0, with 3
-repeats per probe. The intervals resample probes, not runs. Every command
-continues from where a stopped run left off, or does nothing when its work is
-already done. The exception is `run`, which always starts a new run folder.
+`run` is paid. The chat model is `deepseek/deepseek-v4.1-flash-1017` at
+temperature 0, with 3 repeats per probe. The intervals resample probes, not
+runs. Each run writes a new run folder.
 
-`golden judge` accepts or rejects each probe with a judge model from another
-family than the generator. `golden review` then shows the user only the
-probes that the judge could not decide, the preferences, and a blind sample
-of about 10% of its decisions. `golden freeze` reports how often the judge
-agreed with the user on that sample.
+What the model sees before each probe:
 
-`run --context <N>` puts the newest N messages of the conversation before
-each probe, and `--context all` puts the whole conversation. Without it, each
-probe arrives alone. Before the full run, `run` sends 4 probes through each
-arm. It stops if one of them fails, or if the projected cost with a 20% margin
-is more than the eval may still spend. It also stops at the first request
-that OpenRouter refuses with 401, 402, or 403.
+- `--context <N>` puts the newest N messages of the conversation before each
+  probe, `--context all` the whole conversation, and `--context session` the
+  messages since the last pause of more than 3 hours. Without it, each probe
+  arrives alone.
+- `--context-tokens <N>` puts the newest messages up to N tokens instead.
+  After compaction, Finrod keeps about 20,000 tokens and lets the context
+  grow to `FINROD_CONTEXT_TOKENS`, 150,000 by default.
+- `--note` puts the compaction note before the history, as Finrod does once
+  older messages left the context. `--reminder` adds the memory rule to the
+  note beside each probe, as Finrod always does.
+
+Before the full run, `run` sends 4 probes. It stops if one of them fails, or
+if the projected cost with a 20% margin is more than the eval may still
+spend. It also stops at the first request that OpenRouter refuses with 401,
+402, or 403.
 
 The eval records what OpenRouter charged for each request. OpenRouter puts
 the charge in the answer's own data (`usage.cost`), and the eval reads it
@@ -472,12 +416,12 @@ later. What the eval may still spend is the smaller of two amounts:
   the eval checks the key's limit only.
 
 [Memory decisions](MEMORY-DECISIONS.md#evidence-from-the-memory-eval) has
-the results of the first run.
+the results of the runs against Finrod's own search and wiki.
 
 ## Backup and restore
 
-The encrypted data folder, `data.crypt`, is the only state: chats, the wiki,
-and the ChatGPT import. Code, the voice model, and the settings files are not
+The encrypted data folder, `data.crypt`, is Finrod's only state: chats and
+the ChatGPT import. Imladris, Finrod's memory, has its own backup. Code, the voice model, and the settings files are not
 in it; releases, `deploy/stt/setup`, and Proton Pass bring them back.
 
 `finrod-backup.timer` copies the folder to Cloud Storage at 04:30 each day

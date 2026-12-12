@@ -16,16 +16,15 @@ the assistant belongs to a vendor.
   Element. Voice notes are transcribed on the server.
 - Reads the images, PDF files, and text files you send, with your caption.
   The text of a PDF is read on the server; a scanned PDF without text cannot
-  be read yet. Files are not kept in memory: search and the notes see only
-  your caption.
+  be read yet. Files are not kept in memory: only your caption is.
 - Web research through Exa's free tier.
 - Keeps the conversation the model reads to 150,000 tokens. Older messages
-  leave it, and Finrod searches them when it needs them.
-- Remembers by searching everything you said before, and keeps a wiki of
-  notes about you: after the chat has been quiet for half an hour, Finrod
-  updates its notes about you, each fact with the message it came from. Once a
-  week it sends a numbered list of what it learned, and you correct a fact by
-  its number, such as "remova A2".
+  leave it, and Finrod looks them up when it needs them.
+- Remembers by keeping everything you said in
+  [Imladris](https://github.com/joaomj/imladris), your own store on your
+  server, and searching it when the past could matter. It can also read what
+  you saved there from the web and X, but an answer that used such text is
+  never trusted as Finrod's own.
 - Searches and learns from your imported ChatGPT history.
 - Shows typing while it answers, and answers with Markdown.
 - Answers messages sent while it was restarting, once each.

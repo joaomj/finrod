@@ -1,1 +1,1 @@
-The messages before #{{first}} are no longer shown here. To recall something from them, call search, and read_messages to see what was said around a result. Files and images sent before #{{first}} are gone; if you need one, ask the user to send it again.
+The messages before #{{first}} are no longer shown here. To recall something from them, call memory: they are the rows with source 'finrod', and the number of message #123 is its source_id '123'. Files and images sent before #{{first}} are gone; if you need one, ask the user to send it again.

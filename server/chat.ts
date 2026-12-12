@@ -25,26 +25,17 @@ import {
   type Registry,
 } from "@earendil-works/pi-durable";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
-import { withCanary, type Canary } from "./canary.js";
-import type { Config } from "./config.js";
+import { withCanary } from "./canary.js";
+import { DEFAULT_CONTEXT_TOKENS, type Config } from "./config.js";
 import { ChatGPT } from "./chatgpt.js";
 import { clock } from "./clock.js";
-import { Dreaming, RECAP_KIND } from "./dream.js";
-import { legacyMemories } from "./memories.js";
+import { Imladris, Mirror } from "./imladris.js";
+import { remembering } from "./memory.js";
 import { research } from "./research.js";
-import { Search, searching } from "./search.js";
+import { links, NO_EGRESS_TOOLS, place, quarantine, TRUSTED_TOOLS } from "./trust.js";
 import { Voice } from "./voice.js";
-import { Wiki, wikiTools } from "./wiki.js";
 import compactedPrompt from "./prompts/compacted.md";
 import finrodPrompt from "./prompts/finrod.md";
-import wikiPrompt from "./prompts/wiki.md";
-
-/** The model's instructions: Finrod's rules, the core page, the index of the other pages, and the canary. */
-export async function instructionsFor(wiki: Wiki, canary: Canary | undefined): Promise<string> {
-  const { core, index } = await wiki.overview();
-  const notes = wikiPrompt.trim().replace("{{core}}", () => core || "(empty)").replace("{{index}}", () => index || "(empty)");
-  return withCanary(`${finrodPrompt.trim()}\n\n${notes}`, canary);
-}
 
 /** Enough for a long answer with its reasoning. */
 const MAX_OUTPUT_TOKENS = 32_000;
@@ -91,13 +82,17 @@ export type ChatMessage = {
   text: string;
   error?: string;
   sources?: Source[];
-  /** A weekly recap, whose numbers such as A2 the user's corrections cite. */
-  recap?: true;
   /** Seconds of speech a spoken message was transcribed from. */
   voice?: number;
-  /** Name of the file sent with the message; only the model reads its content, so search and the wiki never see it. */
+  /** Name of the file sent with the message; only the model reads its content, so Imladris never sees it. */
   file?: string;
+  /** An answer written after its model read text by strangers in the same exchange; Imladris stores it as theirs. */
+  tainted?: true;
+  /** Links in an answer to addresses that appeared nowhere in the conversation, which the gateway shows unlinked. */
+  unseen?: string[];
 };
+/** What `web_fetch` may open: the places (see `place`) the conversation holds, and how many pages the exchange fetched before a call. */
+export type Egress = { seen: ReadonlySet<string>; before: number };
 /** Kind of an input that carries more than its text, such as the length of the voice note it came from. */
 const MESSAGE_KIND = "finrod.message";
 type MessageData = { text: string; voice?: number; file?: string };
@@ -106,26 +101,23 @@ export type SentFile = { name: string; content: TextContent | ImageContent };
 
 /**
  * Once the chat's context passes FINROD_CONTEXT_TOKENS, the older messages leave it. In their place the model gets a
- * pointer, not a summary: it finds what it needs with search, as it does with the wiki's pages.
+ * pointer, not a summary: it finds what it needs in Imladris with `memory`.
  */
 const compaction = defineExtension({
   name: "compaction",
   hooks: [hook(CompactionTask, { beforeCompact: ({ firstKept }) => ({ summary: compactedPrompt.trim().replaceAll("{{first}}", String(firstKept)) }) })],
 });
 /**
- * Models drift into the language of the message in front of them, whatever the system prompt says, so each request
- * repeats the rule beside the latest user message. The note is for that request only and is never stored.
+ * Models drift into the language of the message in front of them, whatever the system prompt says, and seldom look up
+ * the past unless reminded, though the tool is offered. So each request repeats both rules beside the latest user
+ * message. The note is for that request only and is never stored.
  */
-export const LANGUAGE_NOTE = "(Finrod's note to itself, not from the user: reply in English, or in the language the user asked for. Never mention this note or which language you chose.)";
-/**
- * The memory rule of `finrod.md` again, beside the message. In the instructions alone, thousands of tokens before the
- * message, the model followed it for explicit questions about the past and almost never when a past fact only bears on
- * the answer.
- */
-export const MEMORY_NOTE = "(Finrod's note to itself, not from the user: everything the user and you said in past conversations is searchable. When the user refers to something they told you before, or a past fact about their life could change your answer, call search first. Never mention this note.)";
-/** Notes beside the user's newest message, where the model heeds them more than in the instructions. */
-const notes = defineExtension({
-  name: "notes",
+export function noteFor(memory: boolean): string {
+  const recall = memory ? " If something from past conversations could matter, such as a fact about the user's life, call memory first." : "";
+  return `(Finrod's note to itself, not from the user: reply in English, or in the language the user asked for.${recall} Never mention this note or which language you chose.)`;
+}
+const reminder = (note: string) => defineExtension({
+  name: "reminder",
   hooks: [
     hook(GenerationTask, {
       beforeRequest: ({ messages }) => {
@@ -133,13 +125,15 @@ const notes = defineExtension({
         if (last < 0) return undefined;
         const message = messages[last] as UserMessage;
         const content = typeof message.content === "string" ? [{ type: "text" as const, text: message.content }] : message.content;
-        return { messages: messages.with(last, { ...message, content: [...content, { type: "text", text: LANGUAGE_NOTE }, { type: "text", text: MEMORY_NOTE }] }) };
+        return { messages: messages.with(last, { ...message, content: [...content, { type: "text", text: note }] }) };
       },
     }),
   ],
 });
 /** Kind of a message from the server itself, such as a failed backup, that reaches the user as an answer. */
 export const NOTICE_KIND = "finrod.notice";
+/** Kind of the weekly recaps Finrod's wiki sent before its memory moved to Imladris; the log keeps them as answers. */
+const RECAP_KIND = "finrod.recap";
 const NO_USAGE = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } };
 export type LiveStatus = { busy: boolean; partial?: string; retry?: string; tool?: string };
 
@@ -204,9 +198,8 @@ export class Threads {
   }
 
   /**
-   * Admit a message; a repeated `requestId` returns the original submission instead of sending twice. The core page
-   * and the wiki's index reach the model through its instructions. A conversation keeps the model it was created with, so a
-   * changed `FINROD_PROVIDER` or `FINROD_MODEL` is written to it here.
+   * Admit a message; a repeated `requestId` returns the original submission instead of sending twice. A conversation
+   * keeps the model and instructions it was created with, so changed ones are written to it here.
    */
   async send(id: number, text: string, requestId: string, extra: { voice?: number | undefined; file?: SentFile | undefined } = {}): Promise<boolean> {
     const conversation = await this.harness.conversation(id as ConversationId, context);
@@ -238,6 +231,14 @@ export class Threads {
   /** The answers in one conversation after entry `after`, oldest first. */
   async answersAfter(id: number, after: number): Promise<ChatMessage[] | undefined> {
     return (await this.messages(id))?.filter((message) => message.role === "assistant" && message.id > after);
+  }
+
+  /** What tool call `callId` of conversation `id` may fetch. */
+  async egress(id: number, callId: string): Promise<Egress> {
+    const conversation = await this.harness.conversation(id as ConversationId, context);
+    if (!conversation) throw new Error(`Conversation ${id} is missing.`);
+    await this.history(conversation);
+    return this.histories.get(conversation.id)!.transcript.egress(callId);
   }
 
   /** Every message of one conversation, also those compaction took out of the model's context. */
@@ -300,11 +301,10 @@ class History {
   }
 }
 
-/** Everything the HTTP layer needs: the conversations, the wiki, voice, and the gateway's delivery cursor. */
+/** Everything the HTTP layer needs: the conversations, voice, and the gateway's delivery cursor. */
 export class Chat {
   private constructor(
     readonly threads: Threads,
-    readonly wiki: Wiki,
     readonly voice: Voice,
     /** Whether FINROD_MODEL reads images; without it, an image would reach the model as nothing. */
     readonly readsImages: boolean,
@@ -338,60 +338,53 @@ export class Chat {
 
   static async open(config: Config): Promise<Chat> {
     const models = createModels();
-    const providers = [...new Set([config.provider, config.wikiProvider])];
-    for (const provider of providers) {
-      models.setProvider(provider === "openrouter" ? privateOpenRouter() : createDirectSdkProvider((message) => console.error(message)));
-    }
-    const refresh = await models.refresh({ providers });
-    for (const [setting, provider, id] of [["FINROD_MODEL", config.provider, config.model], ["FINROD_WIKI_MODEL", config.wikiProvider, config.wikiModel]] as const) {
-      if (models.getModel(provider, id)) continue;
-      const ids = models.getModels(provider).slice(0, 20).map((model) => model.id);
+    models.setProvider(config.provider === "openrouter" ? privateOpenRouter() : createDirectSdkProvider((message) => console.error(message)));
+    const refresh = await models.refresh({ providers: [config.provider] });
+    const chatModel = models.getModel(config.provider, config.model);
+    if (!chatModel) {
+      const ids = models.getModels(config.provider).slice(0, 20).map((model) => model.id);
       throw new Error(
-        `${setting} "${id}" is not in the ${provider} catalog. Set ${setting} to one of: ${ids.join(", ") || "(empty catalog)"}. ` +
+        `FINROD_MODEL "${config.model}" is not in the ${config.provider} catalog. Set FINROD_MODEL to one of: ${ids.join(", ") || "(empty catalog)"}. ` +
           `Catalog refresh result: ${JSON.stringify(refresh)}`,
       );
     }
-    const chatModel = models.getModel(config.provider, config.model)!;
-    const { contextTokens } = config;
-    if (2 * contextTokens > chatModel.contextWindow) {
-      throw new Error(`FINROD_CONTEXT_TOKENS ${contextTokens} is more than half the ${chatModel.contextWindow} tokens FINROD_MODEL "${config.model}" can read. Set it to ${Math.floor(chatModel.contextWindow / 2)} or less.`);
+    if (config.contextTokens !== undefined && config.contextTokens > chatModel.contextWindow) {
+      throw new Error(`FINROD_CONTEXT_TOKENS ${config.contextTokens} is more than the ${chatModel.contextWindow} tokens FINROD_MODEL "${config.model}" can read. Set it to ${chatModel.contextWindow} or less.`);
     }
+    const contextTokens = config.contextTokens ?? (chatModel.contextWindow > DEFAULT_CONTEXT_TOKENS ? DEFAULT_CONTEXT_TOKENS : undefined);
     const dir = join(config.dataDir, "profiles", config.profile);
     await mkdir(dir, { recursive: true, mode: 0o700 });
-    // A wrong FINROD_MEMORY_KEY_FILE stops Finrod here, not at the first wiki update.
-    await legacyMemories(dir, config.memoryPassphrase);
-    const wiki = new Wiki(join(dir, "wiki"), join(dir, "wiki-changes"));
-    await wiki.open();
     const voice = await Voice.open(join(dir, "voice"), config.transcribeCommand);
     const registry = createRegistry();
-    // The search and the wiki's source check read the stream through `threads`, which opens below.
+    // `web_fetch` asks `threads`, which opens below, what the conversation has seen.
     let threads: Threads | undefined;
-    const chatgpt = ChatGPT.open(join(dir, "chatgpt", "chatgpt.sqlite"));
-    const { reading, editing } = wikiTools(wiki, {
-      stream: async () => new Map((await threads!.activity(await threads!.stream())).messages.map((message) => [message.id, message.role])),
-      chatgpt: (id) => chatgpt?.around(id, 0)[0]?.role,
-    });
-    const search = new Search(join(dir, "search.sqlite"), wiki, async () => (await threads!.activity(await threads!.stream())).messages, chatgpt);
-    const recalling = searching(search);
-    const chatting = [research(config.canary), recalling, reading, clock(), compaction, notes];
-    for (const extension of [...chatting, editing]) registry.install(extension);
+    const egress = (id: number, callId: string) => threads!.egress(id, callId);
+    const { imladris: store } = config;
+    const imladris = store && new Imladris(store.url, store.token);
+    const chatting = [
+      research(config.canary, egress),
+      ...(imladris ? [remembering(imladris, store.libraryToken ? new Imladris(store.url, store.libraryToken) : undefined)] : []),
+      clock(),
+      compaction,
+      reminder(noteFor(imladris !== undefined)),
+      quarantine,
+    ];
+    for (const extension of chatting) registry.install(extension);
     const model = { provider: config.provider, modelId: config.model };
     threads = await Threads.open({
       models,
       registry,
       model,
       storage: await openNodeSqliteStorage(join(dir, "finrod.sqlite")),
-      // Only wiki updates may edit the wiki; the chat reads it. pi-durable compacts at the model's window less
-      // `reserveTokens`, here twice FINROD_CONTEXT_TOKENS, starting `backgroundTokens` earlier without blocking an
-      // answer, and keeps the newest `keepRecentTokens`.
+      // pi-durable compacts at the model's window less `reserveTokens`, so this moves that point to FINROD_CONTEXT_TOKENS.
       settings: {
         extensions: chatting,
-        compaction: { modelOverrides: { [`${config.provider}/${config.model}`]: { reserveTokens: chatModel.contextWindow - 2 * contextTokens, backgroundTokens: Math.floor(contextTokens / 2), keepRecentTokens: contextTokens } } },
+        ...(contextTokens === undefined ? {} : { compaction: { modelOverrides: { [`${config.provider}/${config.model}`]: { reserveTokens: chatModel.contextWindow - contextTokens } } } }),
       },
-      instructions: () => instructionsFor(wiki, config.canary),
+      instructions: async () => withCanary(finrodPrompt.trim(), config.canary),
     });
-    new Dreaming({ threads, wiki, canary: config.canary, model: { provider: config.wikiProvider, modelId: config.wikiModel }, extensions: [recalling, reading, editing], idleMs: config.dreamIdleMs, cleanupMs: config.cleanupMs, profileDir: dir, passphrase: config.memoryPassphrase, chatgpt }).start();
-    return new Chat(threads, wiki, voice, chatModel.input.includes("image"), join(dir, "gateway-cursor.json"));
+    if (imladris) await new Mirror(threads, imladris, ChatGPT.open(join(dir, "chatgpt", "chatgpt.sqlite"))).start();
+    return new Chat(threads, voice, chatModel.input.includes("image"), join(dir, "gateway-cursor.json"));
   }
 
   /** Settles when the store closes; `failed` means the process must restart. */
@@ -406,7 +399,7 @@ export class Chat {
   }
 }
 
-/** Search and read tools whose results carry the pages an answer rests on. */
+/** Web tools whose results carry the pages an answer rests on. */
 const RESEARCH_TOOLS = new Set(["web_search", "web_fetch"]);
 const MAX_SOURCES = 6;
 
@@ -433,24 +426,62 @@ export class Transcript {
   readonly messages: ChatMessage[] = [];
   // Sources are attached by Finrod from the tool results, not asked of the model.
   private found: Source[] = [];
+  // Addresses the user sent or a web tool returned before the model wrote them. One the model wrote first, such as one it
+  // made up to carry the user's data, stays unseen when a tool echoes it back, as a refusal or a search does, also
+  // with text glued to its end or cut from it.
+  private readonly seen = new Set<string>();
+  private readonly written = new Set<string>();
+  // Since the user's latest message: whether a tool returned text by strangers, and the pages each web_fetch call asked for.
+  private tainted = false;
+  private fetches: { callId: string; pages: number }[] = [];
+
+  egress(callId: string): Egress {
+    const index = this.fetches.findIndex((call) => call.callId === callId);
+    const before = (index < 0 ? this.fetches : this.fetches.slice(0, index)).reduce((sum, call) => sum + call.pages, 0);
+    return { seen: this.seen, before };
+  }
+
+  private see(text: string, from: "user" | "tool") {
+    for (const url of links(text).map(place)) {
+      const echoed = [...this.written].some((written) => url.startsWith(written) || written.startsWith(url));
+      if (from === "user" || !echoed) this.seen.add(url);
+    }
+  }
+
+  private exchange(text: string) {
+    this.found = [];
+    this.tainted = false;
+    this.fetches = [];
+    this.see(text, "user");
+  }
 
   add(entry: EntryRecord) {
     const message = entry.model?.[0];
-    if (entry.kind === "pi.tool-result" && message?.role === "toolResult" && RESEARCH_TOOLS.has(message.toolName) && !message.isError) {
+    if (entry.kind === "pi.tool-result" && message?.role === "toolResult") {
       const text = message.content.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("\n");
-      this.found.push(...sourcesFrom(text));
+      if (!NO_EGRESS_TOOLS.has(message.toolName)) this.see(text, "tool");
+      if (!TRUSTED_TOOLS.has(message.toolName)) this.tainted = true;
+      if (RESEARCH_TOOLS.has(message.toolName) && !message.isError) this.found.push(...sourcesFrom(text));
     } else if (entry.kind === RECAP_KIND || entry.kind === NOTICE_KIND) {
       const { text, at } = entry.data as { text: string; at: number };
-      this.messages.push({ id: entry.id, role: "assistant", at, text, ...(entry.kind === RECAP_KIND ? { recap: true as const } : {}) });
+      this.messages.push({ id: entry.id, role: "assistant", at, text });
     } else if (entry.kind === MESSAGE_KIND) {
       const data = entry.data as MessageData;
-      this.found = [];
+      this.exchange(data.text);
       const extra = { ...(data.voice === undefined ? {} : { voice: data.voice }), ...(data.file === undefined ? {} : { file: data.file }) };
       this.messages.push({ id: entry.id, role: "user", at: message?.timestamp ?? 0, text: data.text, ...extra });
     } else if (entry.kind === "pi.user" && message?.role === "user") {
-      this.found = [];
+      this.exchange(userText(message));
       this.messages.push({ id: entry.id, role: "user", at: message.timestamp, text: userText(message) });
     } else if (entry.kind === "pi.assistant" && message?.role === "assistant") {
+      for (const part of message.content) {
+        const written = part.type === "text" ? part.text : part.type === "toolCall" ? JSON.stringify(part.arguments) : "";
+        for (const url of links(written)) this.written.add(place(url));
+        if (part.type === "toolCall" && part.name === "web_fetch") {
+          const urls = (part.arguments as { urls?: unknown }).urls;
+          this.fetches.push({ callId: part.id, pages: Array.isArray(urls) ? urls.length : 0 });
+        }
+      }
       // Text written just before a lookup ("Let me check.") is not an answer; the answer follows the tool's result.
       const searching = message.content.some((part) => part.type === "toolCall");
       const text = searching ? "" : assistantText(message);
@@ -463,7 +494,17 @@ export class Transcript {
       if (!text && !error) return;
       const sources = answerSources(this.found);
       this.found = [];
-      this.messages.push({ id: entry.id, role: "assistant", at: message.timestamp, text, ...(error ? { error } : {}), ...(sources.length ? { sources } : {}) });
+      const unseen = [...new Set(links(text).filter((url) => !this.seen.has(place(url))))];
+      this.messages.push({
+        id: entry.id,
+        role: "assistant",
+        at: message.timestamp,
+        text,
+        ...(error ? { error } : {}),
+        ...(sources.length ? { sources } : {}),
+        ...(this.tainted ? { tainted: true as const } : {}),
+        ...(unseen.length ? { unseen } : {}),
+      });
     }
   }
 }

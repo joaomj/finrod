@@ -4,6 +4,45 @@ This file records user-facing changes.
 
 ## [Unreleased]
 
+## [0.19.0] - 2026-12-12
+
+### Changed
+
+- Finrod remembers through Imladris: it searches everything you said to it and to ChatGPT there, and is reminded beside each of your messages to look when the past could matter. A new `library` tool also reads what you saved from the web and X; an answer that used it is stored as written by someone else. Finrod's server needs a second Imladris token, read-only with `--reads all`, in the `library` field of the Proton Pass item `imladris-token-finrod`. Fill the field before updating; after `finrod-update`, run `systemctl --user restart finrod-data.service finrod.service` so the token is read, and check that Finrod's log says `library on`.
+- Answers that looked up your past are trusted again: what Finrod reads from your own messages no longer marks an answer as written by someone else.
+
+### Removed
+
+- The wiki of notes about you, its weekly recap, and Finrod's own search index. Imladris keeps every message, so nothing you said is lost; old recaps stay in the chat. A message can no longer be forgotten, because Imladris never deletes one. The settings `FINROD_WIKI_PROVIDER`, `FINROD_WIKI_MODEL`, `FINROD_WIKI_IDLE_SECONDS`, `FINROD_WIKI_CLEANUP_SECONDS`, and `FINROD_MEMORY_KEY_FILE` are gone.
+
+## [0.18.0] - 2026-12-12
+
+### Added
+
+- Your ChatGPT history moves into Imladris too, when Finrod has a ChatGPT import: your messages as yours, ChatGPT's answers marked as written by someone else, each with its conversation and title. It is sent once; a restart sends only what Imladris lacks.
+
+### Security
+
+- A web page or other text by strangers can no longer make Finrod send your data out. Finrod opens only web addresses that you sent or that a search returned, at most 10 pages per message, and a link in an answer to an address nobody sent shows as code you cannot click.
+- Text by strangers now steers at most the one answer that read it: later messages no longer carry it.
+- An answer that Finrod wrote after reading text by strangers is stored in Imladris as written by someone else, so it never enters your trusted memory. Imladris must be updated first, with a read scope and write rules for each token; give Finrod's token `--reads trusted`.
+
+## [0.17.0] - 2026-12-12
+
+### Added
+
+- Finrod copies every message of your conversation to Imladris, your store of what you said and read, when `FINROD_IMLADRIS_URL` and `FINROD_IMLADRIS_TOKEN` are set. The first start sends the whole conversation; after that, each message follows once it is saved, and messages sent while Imladris was unreachable follow when it is back. File contents stay out. On the server, both come from the Proton Pass item `imladris-token-finrod`: grant the agent token that item, install the new `finrod.service`, and restart `finrod-data.service`.
+
+### Fixed
+
+- A Finrod server that fails at every start stops after 5 tries in 10 minutes instead of restarting forever. Install the new `finrod.service` to get this.
+
+## [0.16.3] - 2026-12-12
+
+### Fixed
+
+- Finrod starts again. Claude Code stopped listing the model name `opus`, so Finrod, which used it for wiki updates, failed at every start. Wiki updates now use `claude-opus-5-5` by default; `FINROD_WIKI_MODEL` still overrides it.
+
 ## [0.16.2] - 2026-12-03
 
 ### Fixed

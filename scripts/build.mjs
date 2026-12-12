@@ -18,6 +18,5 @@ const node = { bundle: true, platform: "node", format: "esm", target: "node22", 
 await Promise.all([
   build({ ...node, entryPoints: ["server/main.ts"], loader: { ".md": "text" }, outfile: "dist/server/main.js" }),
   build({ ...node, entryPoints: ["gateway/main.ts"], outfile: "dist/gateway/main.js" }),
-  build({ ...node, entryPoints: ["server/wiki-eval.ts"], loader: { ".md": "text" }, outfile: "dist/wiki-eval.js" }),
   build({ ...node, entryPoints: ["evals/memory/main.ts"], loader: { ".md": "text" }, define: { __COMMIT__: JSON.stringify(commit) }, outfile: "dist/memory-eval.js" }),
 ]);
