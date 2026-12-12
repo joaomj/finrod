@@ -85,10 +85,11 @@ items, and only the item it has access to.
 |---|---|---|---|
 | `finrod-joao-encryption-key` | Custom item, field `secret key` | Passphrase of `data.crypt` (gocryptfs) and of `memories.enc` | `finrod-data-unlock` on the server, at each start of `finrod-data.service` |
 | `finrod-llm-key` | SSH key item, field `private key` | OpenRouter API key | Laptop tests with a live model only; read it with `pass-cli` into `OPENROUTER_API_KEY`, without printing it |
+| `imladris-token-finrod` | Custom item, fields `password` and `URL` | Finrod's Imladris token and Imladris's MCP endpoint | `finrod-data-unlock` on the server, at each start of `finrod-data.service` |
 | `exa mcp key` | custom fields `API Key`, `Secret`, `Expiry Date`, `Permissions` | Exa API key | Not used: research uses Exa's keyless free tier (`server/research.ts`) |
 
-The agent token `finrod-minipc` is a viewer of `finrod-joao-encryption-key`
-only, and expires one year after 2026-11-08. It sees each item through an item share, not through the vault,
+The agent token `finrod-minipc` is a viewer of `finrod-joao-encryption-key`,
+`finrod-llm-key`, and `imladris-token-finrod` only, and expires one year after 2026-11-08. It sees each item through an item share, not through the vault,
 so scripts find the share by the item's title (see `deploy/data-unlock`).
 Renewal steps are in `docs/OPERATIONS.md`.
 

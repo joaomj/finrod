@@ -4,9 +4,15 @@ This file records user-facing changes.
 
 ## [Unreleased]
 
+## [0.17.0] - 2026-12-12
+
 ### Added
 
-- Finrod copies every message of your conversation to Imladris, your store of what you said and read, when `FINROD_IMLADRIS_URL` and `FINROD_IMLADRIS_TOKEN` are set. The first start sends the whole conversation; after that, each message follows once it is saved, and messages sent while Imladris was unreachable follow when it is back. File contents stay out.
+- Finrod copies every message of your conversation to Imladris, your store of what you said and read, when `FINROD_IMLADRIS_URL` and `FINROD_IMLADRIS_TOKEN` are set. The first start sends the whole conversation; after that, each message follows once it is saved, and messages sent while Imladris was unreachable follow when it is back. File contents stay out. On the server, both come from the Proton Pass item `imladris-token-finrod`: grant the agent token that item, install the new `finrod.service`, and restart `finrod-data.service`.
+
+### Fixed
+
+- A Finrod server that fails at every start stops after 5 tries in 10 minutes instead of restarting forever. Install the new `finrod.service` to get this.
 
 ## [0.16.3] - 2026-12-12
 

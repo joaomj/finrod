@@ -36,7 +36,7 @@ is wrong. The error names the setting and how to fix it.
 | `FINROD_TRANSCRIBE_COMMAND` | For voice | None | Executable that gets `AUDIO` and prints `{"duration", "segments": [{"start", "end", "text"}]}`. On the server: `/home/joao/.local/share/finrod/current/deploy/stt/transcribe`; see [Voice](#voice) |
 | `FINROD_CANARY_FILE` | No | None | File with canary tokens, such as a Canarytokens URL or AWS key. Finrod adds its text to every model's instructions, so an alert from a token reports a leaked prompt; see [Canary](#canary) |
 | `FINROD_MEMORY_KEY_FILE` | Yes | None | File with the passphrase, at least 16 characters, of `memories.enc`, the memories approved before the wiki. Finrod moves them into the wiki once and renames the file `memories.enc.imported`. `finrod.service` sets it; see [Encrypted data](#encrypted-data) |
-| `FINROD_IMLADRIS_URL` | No | None | Imladris's MCP endpoint, such as `http://<server>:8765/mcp`. With `FINROD_IMLADRIS_TOKEN`, Finrod copies every message to Imladris; set both or neither. See [Architecture](ARCHITECTURE.md#memory) |
+| `FINROD_IMLADRIS_URL` | No | None | Imladris's MCP endpoint, such as `http://<server>:8765/mcp`. With `FINROD_IMLADRIS_TOKEN`, Finrod copies every message to Imladris; set both or neither. On the server, `finrod-data.service` reads both from the Proton Pass item `imladris-token-finrod`; leave them out of `finrod.env`. See [Architecture](ARCHITECTURE.md#memory) |
 | `FINROD_IMLADRIS_TOKEN` | With `FINROD_IMLADRIS_URL` | None | Finrod's Imladris token, with `read` and `write` access, created with `imladris token-add finrod --access read,write` |
 | `FINROD_WIKI_MODEL` | No | `claude-opus-5-5` with `claude-directsdk`, `deepseek/deepseek-v4.1-flash-1017` with `openrouter` | Model ID, from `FINROD_WIKI_PROVIDER`, that updates the wiki. Updates run after the conversation, so a slower, stronger model costs no wait |
 | `FINROD_WIKI_CLEANUP_SECONDS` | No | `604800` (7 days) | How often Finrod checks the whole wiki against its sources, merges, and prunes. A cleanup also waits for a quiet chat |
@@ -124,8 +124,9 @@ only at `data/`, while it runs.
 
 The passphrase is the `secret key` field of the Proton Pass item
 `finrod-joao-encryption-key`, and it is nowhere on the server's disk. The
-OpenRouter key, the `api-key` field of `finrod-llm-key`, is not either. The
-agent token sees these two items only, through item shares, so the scripts
+OpenRouter key, the `api-key` field of `finrod-llm-key`, is not either, nor
+Finrod's Imladris address and token, the `URL` and `password` fields of
+`imladris-token-finrod`. The agent token sees these three items only, through item shares, so the scripts
 find them by title, not through the `minipc` vault.
 
 `finrod.service` needs `finrod-data.service`, which holds the mount. When it
@@ -133,11 +134,13 @@ starts, `finrod-data-unlock` (`deploy/data-unlock`):
 
 1. Logs in to Proton Pass with an agent token, in a throwaway session in
    `$XDG_RUNTIME_DIR/finrod/`, which is in memory.
-2. Reads the passphrase and the OpenRouter key, and logs out.
+2. Reads the passphrase, the OpenRouter key, and the Imladris address and
+   token, and logs out.
 3. Mounts `data.crypt` at `data/`, and leaves the passphrase in the same
    runtime folder for `memories.enc`, the memory file of versions before
    the wiki, which is also encrypted with it (AES-256-GCM, key from scrypt).
-   The key goes to `openrouter.env` there, which `finrod.service` loads.
+   The key goes to `openrouter.env` there, and the Imladris address and
+   token to `imladris.env`; `finrod.service` loads both.
 
 A restart of Finrod keeps the mount. When `finrod-data.service` stops,
 systemd stops Finrod, unmounts the folder, and deletes the runtime folder.
@@ -145,7 +148,7 @@ Finrod cannot start when Proton Pass is unreachable.
 
 The agent token is sealed to this machine with `systemd-creds`
 (`pass-token.cred`), so a copy of the disk cannot use it. Give it read
-access to those two items only, and revoke it in Proton Pass if the server
+access to those three items only, and revoke it in Proton Pass if the server
 is lost.
 
 ### Set up
@@ -158,6 +161,7 @@ is lost.
    pass-cli agent create finrod-minipc --expiration 1y
    pass-cli agent access grant finrod-minipc --vault-name minipc --item-title finrod-joao-encryption-key --role viewer
    pass-cli agent access grant finrod-minipc --vault-name minipc --item-title finrod-llm-key --role viewer
+   pass-cli agent access grant finrod-minipc --vault-name minipc --item-title imladris-token-finrod --role viewer
    ```
 
 3. On the server, run `~/.local/share/finrod/current/deploy/data-encrypt` and

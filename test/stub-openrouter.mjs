@@ -17,7 +17,9 @@ import { readFileSync } from "node:fs";
 const encoder = new TextEncoder();
 const canary = process.env.FINROD_CANARY_FILE ? readFileSync(process.env.FINROD_CANARY_FILE, "utf8").trim() : undefined;
 /** A message's text; an image shows as [image <type> <width>x<height>], the size read from a PNG's header. */
-const text = (content) => (typeof content === "string" ? content : content.map((part) => part.text ?? image(part.image_url?.url ?? "")).join(" "));
+// Finrod's language note beside the user's latest message is left out, so an answer echoes only what the user wrote.
+const text = (content) =>
+  typeof content === "string" ? content : content.filter((part) => !part.text?.startsWith("(Finrod's note to itself")).map((part) => part.text ?? image(part.image_url?.url ?? "")).join(" ");
 function image(url) {
   const [, type, data] = /^data:([^;]+);base64,(.*)$/.exec(url) ?? [];
   const bytes = Buffer.from(data ?? "", "base64");
