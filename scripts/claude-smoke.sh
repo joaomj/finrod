@@ -8,9 +8,8 @@ tested=$("${CLAUDE_DIRECTSDK_COMMAND:-claude}" --version | cut -d' ' -f1)
 dir=$(mktemp -d)
 token=$(openssl rand -hex 32)
 port=18787
-printf 'correct horse battery staple\n' > "$dir/memory-key"
 FINROD_PROVIDER=claude-directsdk FINROD_MODEL="${FINROD_MODEL:-haiku}" FINROD_PORT=$port FINROD_DATA_DIR="$dir" \
-  FINROD_GATEWAY_TOKEN=$token FINROD_MEMORY_KEY_FILE="$dir/memory-key" \
+  FINROD_GATEWAY_TOKEN=$token \
   node dist/server/main.js > "$dir/server.log" 2>&1 &
 pid=$!
 trap 'kill $pid 2>/dev/null || true; wait $pid 2>/dev/null || true; echo "--- server log"; cat "$dir/server.log"; rm -rf "$dir"' EXIT

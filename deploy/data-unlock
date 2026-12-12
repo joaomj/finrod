@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # finrod-data.service runs this before Finrod starts. It reads the data passphrase, the OpenRouter key, and Finrod's
-# Imladris address and token from Proton Pass with the service's agent token, mounts the encrypted data folder, and leaves
-# the passphrase for the memory file and the rest for finrod.service in the service's runtime folder, which is in memory and is deleted when the service stops.
-# Neither is ever written to disk.
+# Imladris address and two tokens from Proton Pass with the service's agent token, and mounts the encrypted data folder.
+# The key and Imladris settings stay for finrod.service, and the passphrase for the backup's restore check, in the
+# service's runtime folder, which is in memory and is deleted when the service stops. None is ever written to disk.
 set -euo pipefail
 
 ROOT=$HOME/.local/share/finrod
@@ -39,8 +39,10 @@ key=$(field "$KEY_ITEM" "api-key")
 printf 'OPENROUTER_API_KEY=%s\n' "$key" > "$RUNTIME_DIRECTORY/openrouter.env"
 imladris_url=$(field "$IMLADRIS_ITEM" URL)
 imladris_token=$(field "$IMLADRIS_ITEM" password)
-[[ -n $imladris_url && -n $imladris_token ]] || { echo "Proton Pass returned no URL or password in $IMLADRIS_ITEM." >&2; exit 1; }
-printf 'FINROD_IMLADRIS_URL=%s\nFINROD_IMLADRIS_TOKEN=%s\n' "$imladris_url" "$imladris_token" > "$RUNTIME_DIRECTORY/imladris.env"
+# The library token reads all of Imladris, also text by strangers; Finrod's own token reads only the user's and Finrod's.
+imladris_library=$(field "$IMLADRIS_ITEM" library)
+[[ -n $imladris_url && -n $imladris_token && -n $imladris_library ]] || { echo "Proton Pass returned no URL, password, or library in $IMLADRIS_ITEM." >&2; exit 1; }
+printf 'FINROD_IMLADRIS_URL=%s\nFINROD_IMLADRIS_TOKEN=%s\nFINROD_IMLADRIS_LIBRARY_TOKEN=%s\n' "$imladris_url" "$imladris_token" "$imladris_library" > "$RUNTIME_DIRECTORY/imladris.env"
 pass-cli logout >/dev/null || echo "Proton Pass logout failed; the session expires by itself in 2 hours." >&2
 
 # gocryptfs forks into the background once the folder is mounted; finrod-data.service tracks that process.

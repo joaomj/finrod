@@ -13,10 +13,9 @@ WorkingDirectory=%h/.local/share/finrod/current
 EnvironmentFile=%h/.local/share/finrod/finrod.env
 # The OpenRouter key, which finrod-data-unlock reads from Proton Pass into memory; it overrides any in finrod.env.
 EnvironmentFile=%t/finrod/openrouter.env
-# Imladris's address and Finrod's token there, which finrod-data-unlock reads from Proton Pass into memory.
+# Imladris's address and Finrod's two tokens there, which finrod-data-unlock reads from Proton Pass into memory.
 EnvironmentFile=%t/finrod/imladris.env
 Environment=FINROD_DATA_DIR=%h/.local/share/finrod/data
-Environment=FINROD_MEMORY_KEY_FILE=%t/finrod/passphrase
 ExecStart=%h/.local/opt/node/bin/node dist/server/main.js
 Restart=on-failure
 RestartSec=5

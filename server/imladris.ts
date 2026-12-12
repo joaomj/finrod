@@ -1,6 +1,8 @@
 import type { ChatMessage, Threads } from "./chat.js";
 import type { ChatGPT, ImportedMessage } from "./chatgpt.js";
 
+export type SqlResult = { columns: string[]; rows: unknown[][]; cut: string | null };
+
 /** Messages per `append` call; the first sync sends the whole log. */
 const BATCH = 200;
 /** How often a sync runs without a new message, so one that failed is sent again. */
@@ -15,7 +17,12 @@ export class Imladris {
 
   /** One read-only SQL statement; the rows of its result. */
   async sql(query: string, params: unknown[] = []): Promise<unknown[][]> {
-    return ((await this.call("sql", { query, params })) as { rows: unknown[][] }).rows;
+    return (await this.query(query, params)).rows;
+  }
+
+  /** One read-only SQL statement; its result with column names, and why Imladris cut it short, if it did. */
+  async query(query: string, params: unknown[] = []): Promise<SqlResult> {
+    return (await this.call("sql", { query, params })) as SqlResult;
   }
 
   async append(items: object[]): Promise<{ added: number; skipped: number }> {

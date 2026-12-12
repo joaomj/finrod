@@ -35,12 +35,12 @@ async function callExa(name: string, args: Record<string, unknown>, signal: Abor
 
 /**
  * Why `web_fetch` must not open `urls`, if it must not. A model that read an injected instruction could put the user's
- * data in an address of its own making, so only addresses the user sent or a tool returned open, and only
+ * data in an address of its own making, so only addresses the user sent or a web tool returned open, and only
  * FETCH_BUDGET pages an exchange, which bounds what choosing among given addresses can tell.
  */
 function refusal(urls: string[], egress: Egress): string | undefined {
   const unseen = urls.filter((url) => !egress.seen.has(place(url)));
-  if (unseen.length) return `web_fetch refused: only addresses that appear word for word in the user's messages or in a tool's result open, and these do not:\n${unseen.join("\n")}`;
+  if (unseen.length) return `web_fetch refused: only addresses that appear word for word in the user's messages or in a web search's or page's result open, and these do not:\n${unseen.join("\n")}`;
   if (egress.before + urls.length > FETCH_BUDGET) return `web_fetch refused: this exchange already read ${egress.before} pages, and at most ${FETCH_BUDGET} open before the user writes again.`;
   return undefined;
 }
