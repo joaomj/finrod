@@ -34,6 +34,7 @@ import { Imladris, Mirror } from "./imladris.js";
 import { legacyMemories } from "./memories.js";
 import { research } from "./research.js";
 import { Search, searching } from "./search.js";
+import { links, place, quarantine, TRUSTED_TOOLS } from "./trust.js";
 import { Voice } from "./voice.js";
 import { Wiki, wikiTools } from "./wiki.js";
 import compactedPrompt from "./prompts/compacted.md";
@@ -98,7 +99,13 @@ export type ChatMessage = {
   voice?: number;
   /** Name of the file sent with the message; only the model reads its content, so search and the wiki never see it. */
   file?: string;
+  /** An answer written after its model read text by strangers in the same exchange; Imladris stores it as theirs. */
+  tainted?: true;
+  /** Links in an answer to addresses that appeared nowhere in the conversation, which the gateway shows unlinked. */
+  unseen?: string[];
 };
+/** What `web_fetch` may open: the places (see `place`) the conversation holds, and how many pages the exchange fetched before a call. */
+export type Egress = { seen: ReadonlySet<string>; before: number };
 /** Kind of an input that carries more than its text, such as the length of the voice note it came from. */
 const MESSAGE_KIND = "finrod.message";
 type MessageData = { text: string; voice?: number; file?: string };
@@ -234,6 +241,14 @@ export class Threads {
     return (await this.messages(id))?.filter((message) => message.role === "assistant" && message.id > after);
   }
 
+  /** What tool call `callId` of conversation `id` may fetch. */
+  async egress(id: number, callId: string): Promise<Egress> {
+    const conversation = await this.harness.conversation(id as ConversationId, context);
+    if (!conversation) throw new Error(`Conversation ${id} is missing.`);
+    await this.history(conversation);
+    return this.histories.get(conversation.id)!.transcript.egress(callId);
+  }
+
   /** Every message of one conversation, also those compaction took out of the model's context. */
   async messages(id: number): Promise<ChatMessage[] | undefined> {
     const conversation = await this.harness.conversation(id as ConversationId, context);
@@ -367,7 +382,8 @@ export class Chat {
     });
     const search = new Search(join(dir, "search.sqlite"), wiki, async () => (await threads!.activity(await threads!.stream())).messages, chatgpt);
     const recalling = searching(search);
-    const chatting = [research(config.canary), recalling, reading, clock(), compaction, language];
+    const egress = (id: number, callId: string) => threads!.egress(id, callId);
+    const chatting = [research(config.canary, egress), recalling, reading, clock(), compaction, language, quarantine];
     for (const extension of [...chatting, editing]) registry.install(extension);
     const model = { provider: config.provider, modelId: config.model };
     threads = await Threads.open({
@@ -427,24 +443,62 @@ class Transcript {
   readonly messages: ChatMessage[] = [];
   // Sources are attached by Finrod from the tool results, not asked of the model.
   private found: Source[] = [];
+  // Addresses the user sent or a tool returned before the model wrote them. One the model wrote first, such as one it
+  // made up to carry the user's data, stays unseen when a tool echoes it back, as a refusal or a search does, also
+  // with text glued to its end or cut from it.
+  private readonly seen = new Set<string>();
+  private readonly written = new Set<string>();
+  // Since the user's latest message: whether a tool returned text by strangers, and the pages each web_fetch call asked for.
+  private tainted = false;
+  private fetches: { callId: string; pages: number }[] = [];
+
+  egress(callId: string): Egress {
+    const index = this.fetches.findIndex((call) => call.callId === callId);
+    const before = (index < 0 ? this.fetches : this.fetches.slice(0, index)).reduce((sum, call) => sum + call.pages, 0);
+    return { seen: this.seen, before };
+  }
+
+  private see(text: string, from: "user" | "tool") {
+    for (const url of links(text).map(place)) {
+      const echoed = [...this.written].some((written) => url.startsWith(written) || written.startsWith(url));
+      if (from === "user" || !echoed) this.seen.add(url);
+    }
+  }
+
+  private exchange(text: string) {
+    this.found = [];
+    this.tainted = false;
+    this.fetches = [];
+    this.see(text, "user");
+  }
 
   add(entry: EntryRecord) {
     const message = entry.model?.[0];
-    if (entry.kind === "pi.tool-result" && message?.role === "toolResult" && RESEARCH_TOOLS.has(message.toolName) && !message.isError) {
+    if (entry.kind === "pi.tool-result" && message?.role === "toolResult") {
       const text = message.content.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("\n");
-      this.found.push(...sourcesFrom(text));
+      this.see(text, "tool");
+      if (!TRUSTED_TOOLS.has(message.toolName)) this.tainted = true;
+      if (RESEARCH_TOOLS.has(message.toolName) && !message.isError) this.found.push(...sourcesFrom(text));
     } else if (entry.kind === RECAP_KIND || entry.kind === NOTICE_KIND) {
       const { text, at } = entry.data as { text: string; at: number };
       this.messages.push({ id: entry.id, role: "assistant", at, text, ...(entry.kind === RECAP_KIND ? { recap: true as const } : {}) });
     } else if (entry.kind === MESSAGE_KIND) {
       const data = entry.data as MessageData;
-      this.found = [];
+      this.exchange(data.text);
       const extra = { ...(data.voice === undefined ? {} : { voice: data.voice }), ...(data.file === undefined ? {} : { file: data.file }) };
       this.messages.push({ id: entry.id, role: "user", at: message?.timestamp ?? 0, text: data.text, ...extra });
     } else if (entry.kind === "pi.user" && message?.role === "user") {
-      this.found = [];
+      this.exchange(userText(message));
       this.messages.push({ id: entry.id, role: "user", at: message.timestamp, text: userText(message) });
     } else if (entry.kind === "pi.assistant" && message?.role === "assistant") {
+      for (const part of message.content) {
+        const written = part.type === "text" ? part.text : part.type === "toolCall" ? JSON.stringify(part.arguments) : "";
+        for (const url of links(written)) this.written.add(place(url));
+        if (part.type === "toolCall" && part.name === "web_fetch") {
+          const urls = (part.arguments as { urls?: unknown }).urls;
+          this.fetches.push({ callId: part.id, pages: Array.isArray(urls) ? urls.length : 0 });
+        }
+      }
       // Text written just before a lookup ("Let me check.") is not an answer; the answer follows the tool's result.
       const searching = message.content.some((part) => part.type === "toolCall");
       const text = searching ? "" : assistantText(message);
@@ -457,7 +511,17 @@ class Transcript {
       if (!text && !error) return;
       const sources = answerSources(this.found);
       this.found = [];
-      this.messages.push({ id: entry.id, role: "assistant", at: message.timestamp, text, ...(error ? { error } : {}), ...(sources.length ? { sources } : {}) });
+      const unseen = [...new Set(links(text).filter((url) => !this.seen.has(place(url))))];
+      this.messages.push({
+        id: entry.id,
+        role: "assistant",
+        at: message.timestamp,
+        text,
+        ...(error ? { error } : {}),
+        ...(sources.length ? { sources } : {}),
+        ...(this.tainted ? { tainted: true as const } : {}),
+        ...(unseen.length ? { unseen } : {}),
+      });
     }
   }
 }

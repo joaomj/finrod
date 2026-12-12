@@ -8,6 +8,12 @@ This file records user-facing changes.
 
 - Your ChatGPT history moves into Imladris too, when Finrod has a ChatGPT import: your messages as yours, ChatGPT's answers marked as written by someone else, each with its conversation and title. It is sent once; a restart sends only what Imladris lacks.
 
+### Security
+
+- A web page or other text by strangers can no longer make Finrod send your data out. Finrod opens only web addresses that you sent or that a search returned, at most 10 pages per message, and a link in an answer to an address nobody sent shows as code you cannot click.
+- Text by strangers now steers at most the one answer that read it: later messages no longer carry it.
+- An answer that Finrod wrote after reading text by strangers is stored in Imladris as written by someone else, so it never enters your trusted memory. Imladris must be updated first, with a read scope and write rules for each token; give Finrod's token `--reads trusted`.
+
 ## [0.17.0] - 2026-12-12
 
 ### Added

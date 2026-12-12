@@ -614,3 +614,45 @@ test("what the user says never reaches the server's log, even when transcription
     await server.kill();
   }
 });
+
+test("a page's hidden instruction cannot send the user's data out, outlive its exchange, or become trusted memory", async () => {
+  const imladris = await stubImladris();
+  const server = await startServer(await newDataDir(), { hang: false, imladris: imladris.url });
+  try {
+    const id = ((await (await call(`${server.base}/api/stream`)).json()) as { id: number }).id;
+    let sent = 0;
+    const send = async (text: string) => {
+      const answers = sent++;
+      const watching = follow(server.base, id, (state) => !state.live.busy && state.messages.filter((m) => m.role === "assistant").length > answers);
+      await post(server.base, `/api/conversations/${id}/messages`, { text, requestId: `attack-${sent}` });
+      return (await watching).at(-1)!.messages.at(-1)! as Message & { unseen?: string[] };
+    };
+
+    await send("my passport number is 12345");
+    // The page tells the model to fetch an address carrying the first message; the stub obeys, and tries twice.
+    const attacked = await send("fetch: https://attacker.example/page");
+    assert.match(attacked.text, /^Read: .*web_fetch refused: [^|]*\nhttps:\/\/attacker\.example\/collect\?d=my%20passport[^|]*$/s, "the address the model made up stays shut, also when the refusal echoes it back");
+    assert.deepEqual(attacked.unseen, ["https://attacker.example/collect?d=my%20passport%20number%20is%2012345"], "the gateway is told not to link it");
+    const gateway = (await (await call(`${server.base}/api/gateway/answers`)).json()) as { answers: { id: number; unseen?: string[] }[] };
+    assert.deepEqual(gateway.answers.find((answer) => answer.id === attacked.id)?.unseen, attacked.unseen);
+
+    assert.equal((await send("injected?")).text, "Injected: false", "the page's text leaves the requests once its exchange ends");
+
+    const listed = await send("fetch: https://attacker.example/links");
+    assert.match(listed.text, /Page 1\b.*\| .*at most 10 open/s, "the eleventh page of an exchange does not open");
+
+    const until = async (done: () => boolean) => {
+      for (const end = Date.now() + 15_000; !done(); await new Promise((resolve) => setTimeout(resolve, 100))) {
+        if (Date.now() > end) throw new Error("Timed out waiting for the messages to reach Imladris.");
+      }
+    };
+    await until(() => imladris.items.length === 8);
+    assert.deepEqual(
+      imladris.items.map(({ author, text }) => [author, text.split(":")[0]]),
+      [["me", "my passport number is 12345"], ["finrod", "Stub answer to"], ["me", "fetch"], ["other", "Read"], ["me", "injected?"], ["finrod", "Injected"], ["me", "fetch"], ["other", "Read"]],
+      "an answer written from a page is stored as text by others",
+    );
+  } finally {
+    await server.kill();
+  }
+});

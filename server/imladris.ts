@@ -86,6 +86,8 @@ export class Mirror {
 
   private async send() {
     const thread = await this.threads.stream();
+    // Finrod's token reads only trusted rows, so the newest it sees may be older than the newest sent; Imladris skips
+    // the rows sent again.
     if (this.sent === undefined) {
       const [[newest]] = (await this.imladris.sql("SELECT max(CAST(source_id AS INTEGER)) FROM items WHERE source = 'finrod' AND thread = ?", [String(thread)])) as [[number | null]];
       this.sent = newest ?? 0;
@@ -126,7 +128,8 @@ function item(message: ChatMessage, thread: number) {
   return {
     source: "finrod",
     source_id: String(message.id),
-    author: message.role === "user" ? "me" : "finrod",
+    // An answer written from text by strangers is theirs as much as Finrod's, so it is never a trusted row.
+    author: message.role === "user" ? "me" : message.tainted ? "other" : "finrod",
     at: new Date(message.at).toISOString(),
     thread: String(thread),
     text: message.text,
