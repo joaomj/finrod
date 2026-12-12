@@ -6,7 +6,7 @@ import MarkdownIt from "markdown-it";
  * Tools whose results hold only what the user or Finrod wrote. Every other tool's result may carry text by strangers,
  * which can hide instructions for the model, so a new tool is untrusted until it is added here.
  */
-export const TRUSTED_TOOLS: ReadonlySet<string> = new Set(["clock", "read_page"]);
+export const TRUSTED_TOOLS: ReadonlySet<string> = new Set(["clock", "memory"]);
 
 /** Most pages `web_fetch` opens in one exchange; each page it may choose among is a few bits an injection could send out. */
 export const FETCH_BUDGET = 10;

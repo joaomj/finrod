@@ -32,16 +32,17 @@ reply only when it is relevant to the current topic. One idea to
 evaluate: a proxy or MCP server that searches past conversations on
 request, instead of loading them into the prompt.
 
-In progress: Imladris, the user's store of what they said and read, is
-that server. Finrod copies its messages there
-(`server/imladris.ts`). Next: search them there instead of in
-`search.sqlite`, and measure recall with the memory eval.
+Done: Imladris, the user's store of what they said and read, is that
+server. Finrod copies its messages there and reads them back with the
+`memory` tool, reminded beside each message to look (`server/memory.ts`).
+Its own search index and wiki are gone. Next: run the memory evaluation
+through Imladris and compare its recall with the wiki's.
 
 ### Subscriptions as model providers
 
-Finrod updates its wiki through the Claude subscription with
+Finrod can chat through the Claude subscription with
 [pi-claude-directsdk](https://github.com/joaomj/pi-claude-directsdk), and
-chats through DeepSeek on OpenRouter.
+chats through DeepSeek on OpenRouter by default.
 Other subscriptions come later, one at a time.
 
 Open: the Claude Code login is a file on the server's disk, unlike
