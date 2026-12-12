@@ -4,6 +4,8 @@ This file records user-facing changes.
 
 ## [Unreleased]
 
+## [0.19.0] - 2026-12-12
+
 ### Changed
 
 - Finrod remembers through Imladris: it searches everything you said to it and to ChatGPT there, and is reminded beside each of your messages to look when the past could matter. A new `library` tool also reads what you saved from the web and X; an answer that used it is stored as written by someone else. Finrod's server needs a second Imladris token, read-only with `--reads all`, in the `library` field of the Proton Pass item `imladris-token-finrod`. Fill the field before updating; after `finrod-update`, run `systemctl --user restart finrod-data.service finrod.service` so the token is read, and check that Finrod's log says `library on`.
