@@ -101,7 +101,7 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
     port,
     model: env.FINROD_MODEL ?? (provider === "openrouter" ? "deepseek/deepseek-v4.1-flash-1017" : "sonnet"),
     wikiProvider,
-    wikiModel: env.FINROD_WIKI_MODEL ?? (wikiProvider === "openrouter" ? "deepseek/deepseek-v4.1-flash-1017" : "opus"),
+    wikiModel: env.FINROD_WIKI_MODEL ?? (wikiProvider === "openrouter" ? "deepseek/deepseek-v4.1-flash-1017" : "claude-opus-5-5"),
     ...(contextTokens === undefined ? {} : { contextTokens }),
     dreamIdleMs: idleSeconds * 1000,
     cleanupMs: cleanupSeconds * 1000,

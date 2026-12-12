@@ -4,6 +4,12 @@ This file records user-facing changes.
 
 ## [Unreleased]
 
+## [0.16.3] - 2026-12-12
+
+### Fixed
+
+- Finrod starts again. Claude Code stopped listing the model name `opus`, so Finrod, which used it for wiki updates, failed at every start. Wiki updates now use `claude-opus-5-5` by default; `FINROD_WIKI_MODEL` still overrides it.
+
 ## [0.16.2] - 2026-12-03
 
 ### Fixed

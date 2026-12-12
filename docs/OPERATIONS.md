@@ -36,7 +36,7 @@ is wrong. The error names the setting and how to fix it.
 | `FINROD_TRANSCRIBE_COMMAND` | For voice | None | Executable that gets `AUDIO` and prints `{"duration", "segments": [{"start", "end", "text"}]}`. On the server: `/home/joao/.local/share/finrod/current/deploy/stt/transcribe`; see [Voice](#voice) |
 | `FINROD_CANARY_FILE` | No | None | File with canary tokens, such as a Canarytokens URL or AWS key. Finrod adds its text to every model's instructions, so an alert from a token reports a leaked prompt; see [Canary](#canary) |
 | `FINROD_MEMORY_KEY_FILE` | Yes | None | File with the passphrase, at least 16 characters, of `memories.enc`, the memories approved before the wiki. Finrod moves them into the wiki once and renames the file `memories.enc.imported`. `finrod.service` sets it; see [Encrypted data](#encrypted-data) |
-| `FINROD_WIKI_MODEL` | No | `opus` with `claude-directsdk`, `deepseek/deepseek-v4.1-flash-1017` with `openrouter` | Model ID, from `FINROD_WIKI_PROVIDER`, that updates the wiki. Updates run after the conversation, so a slower, stronger model costs no wait |
+| `FINROD_WIKI_MODEL` | No | `claude-opus-5-5` with `claude-directsdk`, `deepseek/deepseek-v4.1-flash-1017` with `openrouter` | Model ID, from `FINROD_WIKI_PROVIDER`, that updates the wiki. Updates run after the conversation, so a slower, stronger model costs no wait |
 | `FINROD_WIKI_CLEANUP_SECONDS` | No | `604800` (7 days) | How often Finrod checks the whole wiki against its sources, merges, and prunes. A cleanup also waits for a quiet chat |
 | `FINROD_WIKI_IDLE_SECONDS` | No | `1800` | How long the chat stays quiet before Finrod updates the wiki from it |
 | `FINROD_MODEL` | No | `deepseek/deepseek-v4.1-flash-1017` with `openrouter`, `sonnet` with `claude-directsdk` | Model ID of the chat, in the catalog of `FINROD_PROVIDER` |
@@ -386,7 +386,7 @@ CLAUDE_DIRECTSDK_COMMAND=$HOME/.local/bin/claude node dist/wiki-eval.js \
   ~/.local/share/finrod/data/profiles/default/evals/recaps/*.json
 ```
 
-It runs on `FINROD_WIKI_MODEL`, `opus` by default, through the server's
+It runs on `FINROD_WIKI_MODEL`, `claude-opus-5-5` by default, through the server's
 Claude Code login, one session per page, so it uses subscription quota.
 
 To add a recap, write its file with `recap`, `facts`, and each fact's `id`,

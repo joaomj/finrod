@@ -23,7 +23,7 @@ if (!files.length) throw new Error("Name the recap files to judge, such as <prof
 const models = createModels();
 models.setProvider(createDirectSdkProvider((message) => console.error(message)));
 await models.refresh({ providers: [PROVIDER] });
-const modelId = process.env.FINROD_WIKI_MODEL ?? "opus";
+const modelId = process.env.FINROD_WIKI_MODEL ?? "claude-opus-5-5";
 const model = models.getModel(PROVIDER, modelId);
 if (!model) throw new Error(`FINROD_WIKI_MODEL "${modelId}" is not in the ${PROVIDER} catalog.`);
 
