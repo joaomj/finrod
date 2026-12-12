@@ -20,11 +20,11 @@ export function call(url: string, init: RequestInit = {}) {
 }
 
 const IMLADRIS_TOKEN = "test-imladris-token";
-export type ImladrisItem = { source: string; source_id: string; author: string; at: string; thread: string; text: string };
+export type ImladrisItem = { source: string; source_id: string; author: string; at: string; thread: string; title?: string; text: string };
 
 /**
  * A stand-in for Imladris: `append` keeps each new item once, as the real store does, and `sql` answers only the
- * newest-message query Finrod asks. While `down`, it answers HTTP 503.
+ * newest-message queries Finrod asks: of a source, or of Finrod's messages in one thread. While `down`, it answers HTTP 503.
  */
 export async function stubImladris() {
   const stub = { url: "", items: [] as ImladrisItem[], appends: 0, queries: 0, down: false };
@@ -34,15 +34,16 @@ export async function stubImladris() {
     const reply = (result: unknown) => response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ jsonrpc: "2.0", id: 1, result: { content: [], structuredContent: result } }));
     if (stub.down) return response.writeHead(503).end();
     if (request.headers.authorization !== `Bearer ${IMLADRIS_TOKEN}`) return response.writeHead(401).end();
-    const { name, arguments: args } = JSON.parse(body).params as { name: string; arguments: { items: ImladrisItem[]; params: string[] } };
+    const { name, arguments: args } = JSON.parse(body).params as { name: string; arguments: { items: ImladrisItem[]; query: string; params: string[] } };
     if (name === "append") {
       stub.appends++;
-      const fresh = args.items.filter((item) => !stub.items.some((kept) => kept.source_id === item.source_id && kept.text === item.text));
+      const fresh = args.items.filter((item) => !stub.items.some((kept) => kept.source === item.source && kept.source_id === item.source_id && kept.text === item.text));
       stub.items.push(...fresh);
       return reply({ added: fresh.length, skipped: args.items.length - fresh.length });
     }
     stub.queries++;
-    const ids = stub.items.filter((item) => item.thread === args.params[0]).map((item) => Number(item.source_id));
+    const held = args.query.includes("thread = ?") ? stub.items.filter((item) => item.source === "finrod" && item.thread === args.params[0]) : stub.items.filter((item) => item.source === args.params[0]);
+    const ids = held.map((item) => Number(item.source_id));
     return reply({ columns: ["max"], rows: [[ids.length ? Math.max(...ids) : null]], cut: null });
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));

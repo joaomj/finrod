@@ -383,7 +383,7 @@ export class Chat {
       },
       instructions: () => instructionsFor(wiki, config.canary),
     });
-    if (config.imladris) await new Mirror(threads, new Imladris(config.imladris.url, config.imladris.token)).start();
+    if (config.imladris) await new Mirror(threads, new Imladris(config.imladris.url, config.imladris.token), chatgpt).start();
     new Dreaming({ threads, wiki, canary: config.canary, model: { provider: config.wikiProvider, modelId: config.wikiModel }, extensions: [recalling, reading, editing], idleMs: config.dreamIdleMs, cleanupMs: config.cleanupMs, profileDir: dir, passphrase: config.memoryPassphrase, chatgpt }).start();
     return new Chat(threads, wiki, voice, chatModel.input.includes("image"), join(dir, "gateway-cursor.json"));
   }

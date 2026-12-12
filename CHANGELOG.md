@@ -4,6 +4,10 @@ This file records user-facing changes.
 
 ## [Unreleased]
 
+### Added
+
+- Your ChatGPT history moves into Imladris too, when Finrod has a ChatGPT import: your messages as yours, ChatGPT's answers marked as written by someone else, each with its conversation and title. It is sent once; a restart sends only what Imladris lacks.
+
 ## [0.17.0] - 2026-12-12
 
 ### Added

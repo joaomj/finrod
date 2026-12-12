@@ -1,4 +1,5 @@
 import type { ChatMessage, Threads } from "./chat.js";
+import type { ChatGPT, ImportedMessage } from "./chatgpt.js";
 
 /** Messages per `append` call; the first sync sends the whole log. */
 const BATCH = 200;
@@ -39,18 +40,21 @@ export class Imladris {
 
 /**
  * Copies every message of the user's stream to Imladris, oldest first: on start, everything after the newest message
- * Imladris holds, then each message once it is committed. `append` skips what Imladris already holds, so a send that
- * fails halfway is sent again whole.
+ * Imladris holds, then each message once it is committed. The ChatGPT import follows the same way, after the stream.
+ * `append` skips what Imladris already holds, so a send that fails halfway is sent again whole.
  */
 export class Mirror {
   /** The newest message Imladris holds; read from Imladris at the first sync. */
   private sent: number | undefined;
+  /** The newest message of the ChatGPT import Imladris holds; read from Imladris at the first sync. */
+  private sentChatGPT: number | undefined;
   private running: Promise<void> | undefined;
   private again = false;
 
   constructor(
     private readonly threads: Threads,
     private readonly imladris: Imladris,
+    private readonly chatgpt: ChatGPT | undefined,
   ) {}
 
   async start() {
@@ -67,6 +71,7 @@ export class Mirror {
     this.running = this.send()
       .catch((error: unknown) => {
         this.sent = undefined;
+        this.sentChatGPT = undefined;
         // Messages never reach the log; errors name the step.
         console.error(`Copying messages to Imladris failed: ${error instanceof Error ? error.message : String(error)}`);
       })
@@ -91,7 +96,30 @@ export class Mirror {
       await this.imladris.append(batch.map((message) => item(message, thread)));
       this.sent = batch.at(-1)!.id;
     }
+    if (!this.chatgpt) return;
+    if (this.sentChatGPT === undefined) {
+      const [[newest]] = (await this.imladris.sql("SELECT max(CAST(source_id AS INTEGER)) FROM items WHERE source = ?", ["chatgpt"])) as [[number | null]];
+      this.sentChatGPT = newest ?? 0;
+    }
+    for (let batch = this.chatgpt.after(this.sentChatGPT, BATCH); batch.length; batch = this.chatgpt.after(this.sentChatGPT, BATCH)) {
+      const items = batch.filter((message) => message.text).map(importedItem);
+      if (items.length) await this.imladris.append(items);
+      this.sentChatGPT = batch.at(-1)!.id;
+    }
   }
+}
+
+/** ChatGPT's answers are `other`: neither the owner nor Finrod wrote them, so they are not trusted as either. */
+function importedItem(message: ImportedMessage & { conversation: string }) {
+  return {
+    source: "chatgpt",
+    source_id: String(message.id),
+    author: message.role === "user" ? "me" : "other",
+    at: new Date(message.at).toISOString(),
+    thread: message.conversation,
+    title: message.title,
+    text: message.text,
+  };
 }
 
 function item(message: ChatMessage, thread: number) {

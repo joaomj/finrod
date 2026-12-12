@@ -554,6 +554,44 @@ test("every message reaches Imladris once: the log from before it, each new one,
   }
 });
 
+test("the ChatGPT import reaches Imladris once: the user's messages as theirs, ChatGPT's answers as someone else's", async () => {
+  const dir = await newDataDir();
+  const profile = join(dir, "profiles", "default");
+  await mkdir(join(profile, "chatgpt"), { recursive: true });
+  const said = [
+    { role: "user" as const, text: "Quero melhorar no xadrez" },
+    { role: "assistant" as const, text: "Que ótimo! O xadrez treina a memória." },
+    { role: "user" as const, text: "" },
+  ];
+  writeChatGPT(join(profile, "chatgpt", "chatgpt.sqlite"), said);
+  const imladris = await stubImladris();
+  const imported = () => imladris.items.filter((item) => item.source === "chatgpt");
+  const until = async (what: string, done: () => boolean) => {
+    for (const end = Date.now() + 15_000; !done(); await new Promise((resolve) => setTimeout(resolve, 100))) {
+      if (Date.now() > end) throw new Error(`Timed out waiting for ${what}.`);
+    }
+  };
+  let server = await startServer(dir, { hang: false, imladris: imladris.url });
+  try {
+    await until("the import to reach Imladris", () => imported().length === 2);
+    assert.deepEqual(
+      imported().map(({ source, source_id, author, at, thread, title, text }) => ({ source, source_id, author, at, thread, title, text })),
+      said.slice(0, 2).map(({ role, text }, n) => ({ source: "chatgpt", source_id: String(n + 1), author: role === "user" ? "me" : "other", at: new Date(Date.UTC(2025, 5, 1, 12, n)).toISOString(), thread: "c-1", title: "Aulas de xadrez", text })),
+      "each message keeps its number, time, conversation, and title; an empty one is left out",
+    );
+    await server.kill();
+
+    const appends = imladris.appends;
+    const queries = imladris.queries;
+    server = await startServer(dir, { hang: false, imladris: imladris.url });
+    await until("Finrod to ask Imladris what it holds of the import", () => imladris.queries >= queries + 2);
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    assert.equal(imladris.appends, appends, "a restart sends nothing Imladris already holds");
+  } finally {
+    await server.kill();
+  }
+});
+
 test("what the user says never reaches the server's log, even when transcription fails", async () => {
   const server = await startServer(await newDataDir(), { hang: false });
   const said = { text: "secret-typed-words", heard: "secret-spoken-words", failed: "secret-failed-words", garbled: "secret-garbled-words" };

@@ -26,7 +26,7 @@ streaming, tool calls, retries, and the restart-safe log.
 | Conversations | The stream, send, answers for the gateway and its cursor, view mapping | `server/chat.ts` |
 | Wiki | The user's notes as Markdown pages, the index, change records and undo; the `read_page`, `write_page`, and `delete_page` tools | `server/wiki.ts` |
 | Search | BM25 search over past messages and wiki pages in SQLite FTS5; the `search` and `read_messages` tools | `server/search.ts` |
-| Imladris copy | Copy every message of the user's stream to Imladris, the user's store of what they said and read | `server/imladris.ts` |
+| Imladris copy | Copy every message of the user's stream and of the ChatGPT import to Imladris, the user's store of what they said and read | `server/imladris.ts` |
 | Wiki update | After a quiet period, a separate conversation updates the wiki from the chat and reports the change | `server/dream.ts` |
 | Old memories | Read the approved memories of `memories.enc` once, for the first wiki update | `server/memories.ts` |
 | ChatGPT import | Read the user's ChatGPT history in `chatgpt/chatgpt.sqlite`, for search and the wiki | `server/chatgpt.ts` |
@@ -130,8 +130,12 @@ page but the core page with a one-line summary.
   sends the rest, so the first start sends the whole log; then it sends
   each message once it is committed. A failed send is retried with the
   next message, and every minute. Imladris skips an item it already holds,
-  so a resend adds nothing. Files' contents are not sent. Finrod does not
-  read from Imladris yet.
+  so a resend adds nothing. Files' contents are not sent. The ChatGPT
+  import follows the same way, after the stream, with `source` `chatgpt`,
+  the `#c` number as `source_id`, the ChatGPT conversation as `thread`, and
+  its title as `title`. The user's messages there are `author` `me`;
+  ChatGPT's answers are `other`, because neither the user nor Finrod wrote
+  them. Empty messages are left out. Finrod does not read from Imladris yet.
 - **Reading.** Each message's instructions hold the core page and the index,
   not the other pages. The chat model opens a page with `read_page` when it
   needs one. It cannot change the wiki.

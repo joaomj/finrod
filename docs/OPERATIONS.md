@@ -292,7 +292,9 @@ runs npm or builds anything.
 `data/profiles/default/chatgpt/` holds the user's ChatGPT conversations
 (`chatgpt.sqlite`) and their recordings (`audio/`), imported once from
 ChatGPT's data export. Finrod finds the folder at start. Search then covers
-the import, and wiki updates read what the user wrote there. The next weekly
+the import, and wiki updates read what the user wrote there. With
+Imladris set up, Finrod also copies the import there once, as described in
+[Architecture](ARCHITECTURE.md#memory). The next weekly
 recap lists what they learned.
 
 The import takes conversations and recordings only. ChatGPT's saved memories
