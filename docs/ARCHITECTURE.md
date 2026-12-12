@@ -232,8 +232,10 @@ take. Imladris guards its own rows; see its `docs/second-brain.md`.
   earlier exchanges are replaced with a short placeholder. A page's text
   steers at most the exchange that read it. The log keeps the results.
 - **Egress.** `web_fetch` opens only addresses that appear word for word in
-  the user's messages or in a tool's result, and that the model did not
-  write first. An address the model made up to carry data stays shut, also
+  the user's messages or in a web search's or page's result, and that the
+  model did not write first. Results of `memory` and `library` do not count
+  (`NO_EGRESS_TOOLS`): SQL computes what it returns, so a query could build
+  an address that carries the user's data. An address the model made up to carry data stays shut, also
   after a refusal or a search echoes it back. An exchange opens at most 10
   pages (`FETCH_BUDGET`), which bounds what choosing among given addresses
   can tell. `web_search` queries still leave Finrod; the quarantine and the

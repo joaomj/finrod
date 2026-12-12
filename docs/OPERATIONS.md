@@ -234,7 +234,7 @@ itself.
 5. Run `systemctl --user restart finrod.service`.
 
 Success: `journalctl --user -u finrod.service` shows
-`Finrod listening on ... (profile default, chat claude-directsdk/sonnet, memory in Imladris)`,
+`Finrod listening on ... (profile default, chat claude-directsdk/sonnet, memory in Imladris, library on)`,
 and Finrod answers in Element.
 
 To move the chat back to OpenRouter, remove `FINROD_PROVIDER` and restart
@@ -270,6 +270,13 @@ tailscale ssh <user>@<server> finrod-update
    restart again. The script exits with an error in both failure cases.
 
 Only one update runs at a time. Node updates are manual.
+
+`finrod-update` restarts only `finrod.service`, so the secrets that
+`finrod-data-unlock` read at the last start of `finrod-data.service` stay.
+A release that needs a new secret, or changes `deploy/data-unlock`, takes
+effect only after `systemctl --user restart finrod-data.service
+finrod.service`, which also remounts the data folder; its changelog entry
+says so.
 
 A restart loses no saved message; an answer cut off by the restart shows as
 interrupted.

