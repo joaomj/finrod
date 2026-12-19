@@ -87,7 +87,8 @@ test("after a model change, an existing conversation answers with the new model"
   await follow(first.base, id, answered);
   await first.kill();
 
-  const second = await startServer(dir, { hang: false, model: "openai/gpt-4o-mini" });
+  // A model pi-ai's catalog lacks, which Finrod adds.
+  const second = await startServer(dir, { hang: false, model: "google/gemini-helium" });
   try {
     await post(second.base, `/api/conversations/${id}/messages`, { text: "which model?", requestId: "request-0004" });
     const states = await follow(second.base, id, (state) => !state.live.busy && state.messages.length === 4);
@@ -95,7 +96,7 @@ test("after a model change, an existing conversation answers with the new model"
       states.at(-1)!.messages.filter((m) => m.role === "assistant").map(({ text, error }) => ({ text, error })),
       [
         { text: "Model deepseek/deepseek-v4.1-flash-1017", error: undefined },
-        { text: "Model openai/gpt-4o-mini", error: undefined },
+        { text: "Model google/gemini-helium", error: undefined },
       ],
     );
   } finally {

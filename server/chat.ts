@@ -1,7 +1,7 @@
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
-import type { AssistantMessage, ImageContent, TextContent, UserMessage } from "@earendil-works/pi-ai";
+import type { AssistantMessage, ImageContent, Model, TextContent, UserMessage } from "@earendil-works/pi-ai";
 import { createModels, type Models } from "@earendil-works/pi-ai/models";
 import { openrouterProvider } from "@earendil-works/pi-ai/providers/openrouter";
 import { createDirectSdkProvider } from "pi-claude-directsdk/src/provider.js";
@@ -46,8 +46,35 @@ const MAX_OUTPUT_TOKENS = 32_000;
  * MAX_OUTPUT_TOKENS: left unset, pi-ai asks for the model's whole output limit (393,216 tokens for DeepSeek V4.1 Flash),
  * and OpenRouter refuses that up front on a key with a spend limit.
  */
+/**
+ * OpenRouter chat models that pi-ai's catalog lacks, with OpenRouter's limits and prices and the request format of
+ * their siblings there. A model pi-ai lists keeps pi-ai's entry.
+ */
+const MISSING_MODELS: Model<"openai-completions">[] = [
+  {
+    type: "chat",
+    id: "google/gemini-helium",
+    name: "Google: Gemini Helium",
+    api: "openai-completions",
+    baseUrl: "https://openrouter.ai/api/v1",
+    provider: "openrouter",
+    reasoning: true,
+    thinkingLevelMap: { off: null, minimal: null, low: "low", medium: "medium", high: "high", xhigh: null, max: null },
+    input: ["text", "image"],
+    inputLimits: { images: { resize: { maxWidth: 2000, maxHeight: 2000, maxBytes: 4_718_592, jpegQuality: 80 } } },
+    cost: { input: 1.5, output: 7.5, cacheRead: 0.075, cacheWrite: 0 },
+    contextWindow: 1_048_576,
+    maxTokens: 65_536,
+    compat: { supportsDeveloperRole: false, thinkingFormat: "openrouter", supportsStrictMode: true, sendSessionAffinityHeaders: true },
+  },
+];
+
 function privateOpenRouter(): ReturnType<typeof openrouterProvider> {
   const openrouter = openrouterProvider();
+  const withMissing = <T extends { id: string; type?: string }>(models: readonly T[]): readonly T[] => [
+    ...models,
+    ...(MISSING_MODELS as unknown as T[]).filter((extra) => !models.some((model) => (model.type ?? "chat") === "chat" && model.id === extra.id)),
+  ];
   const restrict = <T extends { maxTokens?: number; onPayload?: (payload: unknown, model: never) => unknown }>(options: T | undefined): T =>
     ({
       ...options,
@@ -59,6 +86,8 @@ function privateOpenRouter(): ReturnType<typeof openrouterProvider> {
     }) as T;
   return {
     ...openrouter,
+    getModels: () => withMissing(openrouter.getModels()),
+    getAllModels: () => withMissing(openrouter.getAllModels?.() ?? openrouter.getModels()),
     stream: (model, context, options) => openrouter.stream(model, context, restrict(options)),
     streamSimple: (model, context, options) => openrouter.streamSimple(model, context, restrict(options)),
   };
