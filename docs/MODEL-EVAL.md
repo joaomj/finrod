@@ -130,8 +130,19 @@ and `jq` or a short script can read the file.
 
 ## The evaluation step
 
-The evaluation starts after both models have records. You ask the Pi agent to run it. The agent's tools, a packet
-builder and a scorer, are written before the first evaluation and kept in `scripts/model-eval/`.
+The evaluation starts after both models have records. You ask the Pi agent to run it. The agent's tools are in
+`scripts/model-eval/`:
+
+| Tool | What it does |
+| --- | --- |
+| `packets.ts RUN_DIR_A RUN_DIR_B --out DIR` | Builds the blind batches, the grading instructions, and the deterministic checks. It writes the sealed key to a random folder next to `DIR`. |
+| `criteria.md` | The criterion guide that the grading instructions include. |
+| `score.ts validate DIR JUDGE` | Checks that the grades of judge `A`, `B`, or `S` (the settler) cover every item and match the schema. |
+| `score.ts settle DIR KEY` | Writes the items that the judges disagree on as new batches for the settler. |
+| `score.ts report DIR KEY` | Opens the key, joins the grades, and writes `report.md` and `report.json` in `DIR`. |
+| `costs.sh RUN_DIR ...` | Fetches what OpenRouter charged for each request, and the provider that served it, into `costs.jsonl`. You run it, because it reads the OpenRouter key from Proton Pass. |
+
+The judges and the settler run as the Pi agent `eval-judge`, which has only the `read` tool.
 
 ### Three agents grade the runs
 
@@ -181,7 +192,9 @@ measures:
 - **Limited tools.** The judges can read files in their batch folder only, and they return their grades as JSON. They
   cannot write files, run commands, or use the web. The scorer validates every grade against the schema. An invalid
   grade is asked for once more, and then the item is reported as ungraded.
-- **Fresh context.** The items are split into batches of 8, and each batch is a new subagent session. A judge never
+- **Fresh context.** The items are split into batches of at most 8 items and 160,000 characters, and each batch is a
+  new subagent session. Tool items and vibes pairs are in separate batches, and no batch holds two items made from the
+  same run. A judge never
   sees the other judge's grades, the models' names, their prices, or the decision rule. Each judge gets the batches in
   its own random order.
 - **Same rules for both models.** If a run stays `infra-error` or `timeout` after reruns, the scorer drops that case and
