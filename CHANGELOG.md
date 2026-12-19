@@ -4,6 +4,16 @@ This file records user-facing changes.
 
 ## [Unreleased]
 
+## [0.20.0] - 2026-12-19
+
+### Added
+
+- `FINROD_MODEL=google/gemini-helium` works. pi-ai's model catalog lacks it, so Finrod adds it with OpenRouter's limits and prices. Like every OpenRouter model, it is used only through endpoints that keep no prompts; Google Vertex offers those.
+
+### Removed
+
+- Chatting through the Claude Code login. Finrod chats through OpenRouter only. The settings `FINROD_PROVIDER`, `CLAUDE_DIRECTSDK_COMMAND`, and `DISABLE_AUTOUPDATER` are gone, and `finrod-update` no longer installs Claude Code.
+
 ## [0.19.0] - 2026-12-12
 
 ### Changed
