@@ -94,10 +94,6 @@ the entries after the last compaction, so the event stream, the gateway's
 answers, and the copy to Imladris read the messages from the whole log (`Conversation.entries`). They read each entry once and
 keep the messages in memory.
 
-With `claude-directsdk`, a compaction changes the history, so the Claude
-Code session is rebuilt from its text. Images in the kept messages become
-`[image]` then, and also when Finrod restarts.
-
 ## Memory
 
 Finrod's memory is Imladris, the user's own store of everything they said
@@ -192,13 +188,10 @@ the transcription container has no log. `test/server.test.ts` checks this.
 
 ## Model and research
 
-- The chat's model is `FINROD_MODEL` from the provider `FINROD_PROVIDER`:
-  an OpenRouter model through pi-ai's OpenRouter provider, or a Claude model
-  through [pi-claude-directsdk](https://github.com/joaomj/pi-claude-directsdk),
-  which runs the Claude Code executable with its login, one process per
-  conversation.
-  The build bundles pi-claude-directsdk because it ships TypeScript source.
-  Startup fails if the model is not in its provider's catalog.
+- The chat's model is `FINROD_MODEL`, an OpenRouter model through pi-ai's
+  OpenRouter provider. Finrod adds models that pi-ai's catalog lacks
+  (`MISSING_MODELS` in `server/chat.ts`). Startup fails if the model is in
+  neither.
 - Every OpenRouter request demands zero data retention and no data
   collection (`provider.zdr`, `provider.data_collection`), in addition to
   the account's privacy settings, and asks for at most 32,000 output

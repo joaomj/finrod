@@ -15,18 +15,6 @@ port=$(sed -n 's/^FINROD_PORT=//p' "$ROOT/finrod.env" | tail -1)
 port=${port:-8787}
 # Finrod answers only requests that carry the gateway token. The token stays out of curl's arguments.
 token=$(sed -n 's/^FINROD_GATEWAY_TOKEN=//p' "$ROOT/finrod.env" | tail -1)
-provider=$(sed -n 's/^FINROD_PROVIDER=//p' "$ROOT/finrod.env" | tail -1)
-
-# With claude-directsdk, Finrod runs ~/.local/bin/claude. A release names the Claude Code version it was tested with:
-# install that version if it is missing and point the link at it, so a rollback also goes back to its version.
-use_claude() {
-  [[ $provider == claude-directsdk && -f $1/claude-code-version ]] || return 0
-  local version
-  version=$(<"$1/claude-code-version")
-  local binary=$HOME/.local/share/claude/versions/$version
-  [[ -x $binary ]] || curl -fsSL https://claude.ai/install.sh | bash -s "$version"
-  ln -sfn "$binary" "$HOME/.local/bin/claude"
-}
 
 healthy() {
   for _ in $(seq 30); do
@@ -64,7 +52,6 @@ update_self() {
 
 if [[ $previous == "releases/$name" ]]; then
   echo "Finrod $tag is already installed."
-  use_claude "$ROOT/current"
   update_self
   exit 0
 fi
@@ -85,7 +72,6 @@ restart_gateway() {
   systemctl --user restart finrod-gateway.service || echo "The Matrix gateway did not restart; see journalctl --user -u finrod-gateway.service." >&2
 }
 
-use_claude "$RELEASES/$name"
 ln -sfn "releases/$name" "$ROOT/.current.new" && mv -T "$ROOT/.current.new" "$ROOT/current"
 systemctl --user restart finrod.service
 if healthy; then
@@ -97,7 +83,6 @@ else
     echo "Finrod $tag does not answer, and there is no previous release to go back to." >&2
     exit 1
   fi
-  use_claude "$ROOT/$previous"
   ln -sfn "$previous" "$ROOT/.current.new" && mv -T "$ROOT/.current.new" "$ROOT/current"
   systemctl --user restart finrod.service
   restart_gateway

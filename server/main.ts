@@ -158,7 +158,7 @@ const server = createServer(async (request, response) => {
 });
 
 server.listen(config.port, "127.0.0.1", () => {
-  console.log(`Finrod listening on http://127.0.0.1:${config.port} (profile ${config.profile}, chat ${config.provider}/${config.model}, memory ${config.imladris ? `in Imladris, library ${config.imladris.libraryToken ? "on" : "off"}` : "off"})`);
+  console.log(`Finrod listening on http://127.0.0.1:${config.port} (profile ${config.profile}, chat openrouter/${config.model}, memory ${config.imladris ? `in Imladris, library ${config.imladris.libraryToken ? "on" : "off"}` : "off"})`);
 });
 
 for (const signal of ["SIGINT", "SIGTERM"] as const) {

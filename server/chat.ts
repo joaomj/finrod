@@ -4,8 +4,6 @@ import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import type { AssistantMessage, ImageContent, Model, TextContent, UserMessage } from "@earendil-works/pi-ai";
 import { createModels, type Models } from "@earendil-works/pi-ai/models";
 import { openrouterProvider } from "@earendil-works/pi-ai/providers/openrouter";
-import { createDirectSdkProvider } from "pi-claude-directsdk/src/provider.js";
-import { closeAllSessions } from "pi-claude-directsdk/src/sdk/stream.js";
 import {
   CompactionTask,
   GenerationTask,
@@ -367,15 +365,10 @@ export class Chat {
 
   static async open(config: Config): Promise<Chat> {
     const models = createModels();
-    models.setProvider(config.provider === "openrouter" ? privateOpenRouter() : createDirectSdkProvider((message) => console.error(message)));
-    const refresh = await models.refresh({ providers: [config.provider] });
-    const chatModel = models.getModel(config.provider, config.model);
+    models.setProvider(privateOpenRouter());
+    const chatModel = models.getModel("openrouter", config.model);
     if (!chatModel) {
-      const ids = models.getModels(config.provider).slice(0, 20).map((model) => model.id);
-      throw new Error(
-        `FINROD_MODEL "${config.model}" is not in the ${config.provider} catalog. Set FINROD_MODEL to one of: ${ids.join(", ") || "(empty catalog)"}. ` +
-          `Catalog refresh result: ${JSON.stringify(refresh)}`,
-      );
+      throw new Error(`FINROD_MODEL "${config.model}" is not in Finrod's OpenRouter catalog. Set it to a model ID that pi-ai lists, or add the model to MISSING_MODELS in server/chat.ts.`);
     }
     if (config.contextTokens !== undefined && config.contextTokens > chatModel.contextWindow) {
       throw new Error(`FINROD_CONTEXT_TOKENS ${config.contextTokens} is more than the ${chatModel.contextWindow} tokens FINROD_MODEL "${config.model}" can read. Set it to ${chatModel.contextWindow} or less.`);
@@ -399,7 +392,7 @@ export class Chat {
       quarantine,
     ];
     for (const extension of chatting) registry.install(extension);
-    const model = { provider: config.provider, modelId: config.model };
+    const model = { provider: "openrouter", modelId: config.model };
     threads = await Threads.open({
       models,
       registry,
@@ -408,7 +401,7 @@ export class Chat {
       // pi-durable compacts at the model's window less `reserveTokens`, so this moves that point to FINROD_CONTEXT_TOKENS.
       settings: {
         extensions: chatting,
-        ...(contextTokens === undefined ? {} : { compaction: { modelOverrides: { [`${config.provider}/${config.model}`]: { reserveTokens: chatModel.contextWindow - contextTokens } } } }),
+        ...(contextTokens === undefined ? {} : { compaction: { modelOverrides: { [`openrouter/${config.model}`]: { reserveTokens: chatModel.contextWindow - contextTokens } } } }),
       },
       instructions: async () => withCanary(finrodPrompt.trim(), config.canary),
     });
@@ -422,8 +415,6 @@ export class Chat {
   }
 
   close() {
-    // No Claude Code process outlives Finrod.
-    closeAllSessions();
     return this.threads.close();
   }
 }

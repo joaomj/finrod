@@ -21,7 +21,6 @@
     "markdown-it": "15.0.3",
     "matrix-js-sdk": "45.0.0",
     "node-indexeddb": "6.0.3",
-    "pi-claude-directsdk": "1.0.2",
     "unpdf": "2.2.3"
   },
   "devDependencies": {

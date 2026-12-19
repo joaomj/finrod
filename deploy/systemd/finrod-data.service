@@ -4,7 +4,7 @@ After=network-online.target
 Wants=network-online.target
 
 [Service]
-# pass-cli and claude live in ~/.local/bin, which the user manager's PATH leaves out.
+# pass-cli lives in ~/.local/bin, which the user manager's PATH leaves out.
 Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
 # finrod-data-unlock reads the passphrase from Proton Pass with the agent token, which is sealed to this machine, and
 # starts gocryptfs, which forks into the background once the folder is mounted. The passphrase stays in the runtime

@@ -38,16 +38,6 @@ server. Finrod copies its messages there and reads them back with the
 Its own search index and wiki are gone. Next: run the memory evaluation
 through Imladris and compare its recall with the wiki's.
 
-### Subscriptions as model providers
-
-Finrod can chat through the Claude subscription with
-[pi-claude-directsdk](https://github.com/joaomj/pi-claude-directsdk), and
-chats through DeepSeek on OpenRouter by default.
-Other subscriptions come later, one at a time.
-
-Open: the Claude Code login is a file on the server's disk, unlike
-Finrod's other secrets.
-
 ### Long voice notes
 
 Test a voice note of several minutes against the 5-minute transcription
@@ -60,7 +50,7 @@ have been tested.
 
 Finrod reads the text of a PDF, so a scan has nothing to read. Two ways
 to read scans: send the PDF to the model as a document, which needs a
-document block in pi-ai and pi-claude-directsdk, or send its pages as
+document block in pi-ai, or send its pages as
 images, which costs more tokens.
 
 ### Image generation

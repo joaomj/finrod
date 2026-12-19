@@ -29,22 +29,19 @@ is wrong. The error names the setting and how to fix it.
 
 | Setting | Required | Default | Meaning |
 | --- | --- | --- | --- |
-| `OPENROUTER_API_KEY` | When `FINROD_PROVIDER` is `openrouter` | None | OpenRouter API key. On the server, `finrod-data.service` reads it from Proton Pass; leave it out of `finrod.env`. Each request asks for at most 32,000 output tokens, so a key with a spend limit works |
-| `FINROD_PROVIDER` | No | `openrouter` | Where the chat's answers come from: `openrouter`, or `claude-directsdk` for the Claude Code login on the server; see [Claude subscription](#claude-subscription) |
+| `OPENROUTER_API_KEY` | Yes | None | OpenRouter API key. On the server, `finrod-data.service` reads it from Proton Pass; leave it out of `finrod.env`. Each request asks for at most 32,000 output tokens, so a key with a spend limit works |
 | `FINROD_GATEWAY_TOKEN` | Yes | None | Secret the gateway sends with every request, at least 32 characters. Create it with `openssl rand -hex 32` |
 | `FINROD_TRANSCRIBE_COMMAND` | For voice | None | Executable that gets `AUDIO` and prints `{"duration", "segments": [{"start", "end", "text"}]}`. On the server: `/home/joao/.local/share/finrod/current/deploy/stt/transcribe`; see [Voice](#voice) |
 | `FINROD_CANARY_FILE` | No | None | File with canary tokens, such as a Canarytokens URL or AWS key. Finrod adds its text to every model's instructions, so an alert from a token reports a leaked prompt; see [Canary](#canary) |
 | `FINROD_IMLADRIS_URL` | No | None | Imladris's MCP endpoint, such as `http://<server>:8765/mcp`. With `FINROD_IMLADRIS_TOKEN`, Imladris is Finrod's memory: Finrod copies every message there and reads it back with `memory`; set both or neither. Without them, Finrod remembers only what its context holds. On the server, `finrod-data.service` reads them and the library token from the Proton Pass item `imladris-token-finrod`; leave them out of `finrod.env`. See [Architecture](ARCHITECTURE.md#memory) |
 | `FINROD_IMLADRIS_TOKEN` | With `FINROD_IMLADRIS_URL` | None | Finrod's Imladris token, with `read` and `write` access, the `trusted` read scope, and the writes it makes, created with `imladris token-add finrod --access read,write --reads trusted --writes finrod:me,finrod:finrod,finrod:other,chatgpt:me,chatgpt:other` |
 | `FINROD_IMLADRIS_LIBRARY_TOKEN` | No | None | A read-only Imladris token for the `library` tool, which reads every row, also text by strangers, created with `imladris token-add finrod-library --access read --reads all`. Without it, there is no `library`. On the server, the `library` field of `imladris-token-finrod` |
-| `FINROD_MODEL` | No | `deepseek/deepseek-v4.1-flash-1017` with `openrouter`, `sonnet` with `claude-directsdk` | Model ID of the chat, in the catalog of `FINROD_PROVIDER` |
+| `FINROD_MODEL` | No | `deepseek/deepseek-v4.1-flash-1017` | OpenRouter model ID of the chat. It must be in pi-ai's OpenRouter catalog, or in `MISSING_MODELS` in `server/chat.ts`, which adds `google/gemini-helium` |
 | `FINROD_CONTEXT_TOKENS` | No | `150000`; for a model with a smaller window, pi-durable's own limit | Most tokens of conversation the chat model reads, at least 64,000 and at most the model's window. Older messages leave its context, and it finds them with `memory`; see [Architecture](ARCHITECTURE.md#context) |
 | `FINROD_PORT` | No | `8787` | Port on `127.0.0.1` |
 | `FINROD_DATA_DIR` | No | `.finrod` | Data directory; the service sets it |
 | `FINROD_PROFILE` | No | `default` | Profile name: lowercase letters, digits, hyphens |
 | `FINROD_BACKUP_BUCKET` | For backups | None | Cloud Storage bucket, as `gs://name`, that `finrod-backup.timer` copies the encrypted data to; see [Backup and restore](#backup-and-restore) |
-| `CLAUDE_DIRECTSDK_COMMAND` | With `claude-directsdk` on the server | `claude` on `PATH` | Path of the Claude Code executable. The user services do not have `~/.local/bin` on `PATH` |
-| `DISABLE_AUTOUPDATER` | With `claude-directsdk` | None | `1` keeps Claude Code at the installed version; see [Claude subscription](#claude-subscription) |
 
 Every OpenRouter request sets `provider.zdr: true` and
 `provider.data_collection: "deny"`, so OpenRouter routes it only to endpoints
@@ -186,69 +183,6 @@ environment cannot run on the host Python, so it is built and run inside
 A note of about 5 seconds takes about 4 seconds, container start included.
 To check by hand, run the command on an audio file inside
 `~/.local/share/finrod/`.
-
-## Claude subscription
-
-With `FINROD_PROVIDER=claude-directsdk`, the chat runs through the Claude
-Code executable and its login on the server, on the paid Claude plan,
-instead of OpenRouter. One `claude` process serves each conversation. Research still
-uses Exa.
-
-Claude Code is pinned, because the Agent SDK inside Finrod reads Claude
-Code's messages and a new version can change them. The file
-`claude-code-version` in the repository names the tested version, and each
-release carries it. `finrod-update` installs that version if it is missing
-and points `~/.local/bin/claude` at it before it restarts Finrod. A rollback
-points it back at the previous release's version. Claude Code does not update
-itself.
-
-### Set up
-
-1. Install the version in `claude-code-version`. It goes to
-   `~/.local/bin/claude`:
-
-   ```sh
-   curl -fsSL https://claude.ai/install.sh | bash -s "$(cat ~/.local/share/finrod/current/claude-code-version)"
-   ```
-
-2. Stop it from updating itself when you run it by hand:
-   put `{"env": {"DISABLE_AUTOUPDATER": "1"}}` in `~/.claude/settings.json`.
-3. Log in as the user that runs Finrod. Open the link it prints in a
-   browser, sign in to the Claude account, and paste the code back:
-
-   ```sh
-   claude auth login
-   ```
-
-   The login is in `~/.claude/.credentials.json`, mode `0600`. Claude Code
-   renews it while Finrod uses it.
-4. Add to `finrod.env` (`FINROD_PROVIDER` only to move the chat to Claude
-   as well):
-
-   ```sh
-   FINROD_PROVIDER=claude-directsdk
-   CLAUDE_DIRECTSDK_COMMAND=/home/joao/.local/bin/claude
-   DISABLE_AUTOUPDATER=1
-   ```
-
-5. Run `systemctl --user restart finrod.service`.
-
-Success: `journalctl --user -u finrod.service` shows
-`Finrod listening on ... (profile default, chat claude-directsdk/sonnet, memory in Imladris, library on)`,
-and Finrod answers in Element.
-
-To move the chat back to OpenRouter, remove `FINROD_PROVIDER` and restart
-Finrod.
-
-### Update Claude Code
-
-1. On another machine, install the new version, then run `npm run build` and
-   `scripts/claude-smoke.sh` in the repository. It starts Finrod on the
-   Claude Code login, sends one message, and prints the answer.
-   The script warns when that version is not the one in
-   `claude-code-version`.
-2. Write the new version in `claude-code-version` and release Finrod. The
-   next `finrod-update` installs it on the server.
 
 ## Updates
 
@@ -516,13 +450,11 @@ rooms are stored encrypted. A restore of Matrix has not been tested.
 
 - **Finrod does not start:** run `journalctl --user -u finrod.service`. A
   configuration error names the setting to fix.
-- **Model not found at startup:** set `FINROD_MODEL` to an ID in the provider's
-  catalog. The error lists the first IDs of the catalog.
+- **Model not found at startup:** set `FINROD_MODEL` to an OpenRouter model ID
+  that pi-ai lists. A newer model needs an entry in `MISSING_MODELS` in
+  `server/chat.ts` and a release.
 - **Update failed:** run `journalctl --user -u finrod-update.service`, or run
   `finrod-update` by hand to see its message.
-- **Claude Code not found, or not logged in:** the error names the fix. Check
-  `CLAUDE_DIRECTSDK_COMMAND` in `finrod.env`, and run `claude auth login`
-  again as the user that runs Finrod.
 - **Research rate limit:** Exa's free tier limits searches; wait and ask again.
 - **Voice note answered with an error:** run the transcribe command by hand on an
   audio file in `~/.local/share/finrod/` to see its output. Finrod does not log it.

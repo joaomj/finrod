@@ -107,7 +107,6 @@ export async function startServer(dataDir: string, options: { hang: boolean; mod
   const child = spawn(process.execPath, ["--import", "./test/stub-openrouter.mjs", "dist/server/main.js"], {
     env: {
       ...process.env,
-      FINROD_PROVIDER: "openrouter",
       OPENROUTER_API_KEY: "test-key",
       FINROD_STUB_HANG: options.hang ? "1" : "0",
       FINROD_PORT: String(port),
