@@ -29,7 +29,7 @@ import { ChatGPT } from "./chatgpt.js";
 import { clock } from "./clock.js";
 import { Mirror } from "./imladris.js";
 import { McpConnection } from "./mcp.js";
-import { remembering } from "./memory.js";
+import { MemoryTools } from "./memory.js";
 import { research } from "./research.js";
 import { links, noEgressTool, place, quarantine, trustedTool } from "./trust.js";
 import { Voice } from "./voice.js";
@@ -140,11 +140,12 @@ const compaction = defineExtension({
  * the past unless reminded, though the tool is offered. So each request repeats both rules beside the latest user
  * message. The note is for that request only and is never stored.
  */
-function noteFor(searchTool: string | undefined): string {
-  const recall = searchTool ? ` If something from past conversations could matter, such as a fact about the user's life, call ${searchTool} first.` : "";
+function noteFor(searchTool: () => string | undefined): string {
+  const tool = searchTool();
+  const recall = tool ? ` If something from past conversations could matter, such as a fact about the user's life, call ${tool} first.` : "";
   return `(Finrod's note to itself, not from the user: reply in English, or in the language the user asked for.${recall} Never mention this note or which language you chose.)`;
 }
-const reminder = (note: string) => defineExtension({
+const reminder = (note: () => string) => defineExtension({
   name: "reminder",
   hooks: [
     hook(GenerationTask, {
@@ -153,7 +154,7 @@ const reminder = (note: string) => defineExtension({
         if (last < 0) return undefined;
         const message = messages[last] as UserMessage;
         const content = typeof message.content === "string" ? [{ type: "text" as const, text: message.content }] : message.content;
-        return { messages: messages.with(last, { ...message, content: [...content, { type: "text", text: note }] }) };
+        return { messages: messages.with(last, { ...message, content: [...content, { type: "text" as const, text: note() }] }) };
       },
     }),
   ],
@@ -385,14 +386,15 @@ export class Chat {
     const { imladris: store } = config;
     const memoryConnection = store && new McpConnection("Finrod's own token", store.url, store.token);
     const memory = memoryConnection
-      ? await remembering(memoryConnection, store.libraryToken ? new McpConnection("the library token", store.url, store.libraryToken) : undefined)
+      ? new MemoryTools(memoryConnection, store.libraryToken ? new McpConnection("the library token", store.url, store.libraryToken) : undefined, (extension) => registry.install(extension))
       : undefined;
+    if (memory) await memory.discover();
     const chatting = [
       research(config.canary, egress),
       ...(memory ? [memory.extension] : []),
       clock(),
       compaction,
-      reminder(noteFor(memory?.searchTool)),
+      reminder(() => noteFor(() => memory?.searchTool)),
       quarantine,
     ];
     for (const extension of chatting) registry.install(extension);
@@ -410,6 +412,7 @@ export class Chat {
       instructions: async () => withCanary(finrodPrompt.trim(), config.canary),
     });
     if (memoryConnection) await new Mirror(threads, memoryConnection, ChatGPT.open(join(dir, "chatgpt", "chatgpt.sqlite")), join(dir, "imladris-mirror.json")).start();
+    memory?.start();
     return new Chat(threads, voice, chatModel.input.includes("image"), join(dir, "gateway-cursor.json"));
   }
 

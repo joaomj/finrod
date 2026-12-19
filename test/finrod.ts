@@ -191,7 +191,7 @@ export async function freePort(): Promise<number> {
 }
 
 /** Start the built server on `dataDir` with the OpenRouter stub preloaded; with `imladris`, Finrod's memory is that stand-in. */
-export async function startServer(dataDir: string, options: { hang: boolean; model?: string; port?: number; canaryFile?: string; contextTokens?: number; imladris?: string }) {
+export async function startServer(dataDir: string, options: { hang: boolean; model?: string; port?: number; canaryFile?: string; contextTokens?: number; imladris?: string; imladrisToken?: string }) {
   const port = options.port ?? (await freePort());
   const child = spawn(process.execPath, ["--import", "./test/stub-openrouter.mjs", "dist/server/main.js"], {
     env: {
@@ -203,7 +203,7 @@ export async function startServer(dataDir: string, options: { hang: boolean; mod
       ...(options.model ? { FINROD_MODEL: options.model } : {}),
       ...(options.canaryFile ? { FINROD_CANARY_FILE: options.canaryFile } : {}),
       ...(options.contextTokens ? { FINROD_CONTEXT_TOKENS: String(options.contextTokens) } : {}),
-      ...(options.imladris ? { FINROD_IMLADRIS_URL: options.imladris, FINROD_IMLADRIS_TOKEN: IMLADRIS_TOKEN, FINROD_IMLADRIS_LIBRARY_TOKEN: IMLADRIS_LIBRARY_TOKEN } : {}),
+      ...(options.imladris ? { FINROD_IMLADRIS_URL: options.imladris, FINROD_IMLADRIS_TOKEN: options.imladrisToken ?? IMLADRIS_TOKEN, FINROD_IMLADRIS_LIBRARY_TOKEN: IMLADRIS_LIBRARY_TOKEN } : {}),
       FINROD_GATEWAY_TOKEN: GATEWAY_TOKEN,
       FINROD_TRANSCRIBE_COMMAND: "test/stub-transcribe.mjs",
     },
@@ -265,8 +265,8 @@ export async function post(base: string, path: string, body?: unknown) {
 }
 
 /** Wait until `done` holds, checking every 100 ms for up to 15 seconds. */
-export async function until(what: string, done: () => boolean) {
-  for (const end = Date.now() + 15_000; !done(); await new Promise((resolve) => setTimeout(resolve, 100))) {
+export async function until(what: string, done: () => boolean | Promise<boolean>) {
+  for (const end = Date.now() + 15_000; !(await done()); await new Promise((resolve) => setTimeout(resolve, 100))) {
     if (Date.now() > end) throw new Error(`Timed out waiting for ${what}.`);
   }
 }

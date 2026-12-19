@@ -24,6 +24,8 @@ export class Mirror {
   private state: MirrorState | undefined;
   private running: Promise<void> | undefined;
   private again = false;
+  /** The append tool's advertised name, found once and reused until the store refuses or drops it. */
+  private appendToolName: string | undefined;
 
   constructor(
     private readonly threads: Threads,
@@ -79,6 +81,33 @@ export class Mirror {
   /** Append one batch through whichever idempotent batch tool the server advertises. */
   private async append(items: object[]): Promise<void> {
     if (!items.length) return;
+    for (let attempt = 0; ; attempt++) {
+      const name = this.appendToolName ?? (await this.discoverAppendTool());
+      let result;
+      try {
+        result = await this.store.call(name, { items });
+      } catch (error) {
+        // The store may have renamed its tool or restarted under a new offer; find it again and retry once.
+        this.appendToolName = undefined;
+        if (attempt === 0) continue;
+        throw error;
+      }
+      if (result.isError) {
+        this.appendToolName = undefined;
+        if (attempt === 0) continue;
+        // A refused append can quote the items it was sent, so the refusal itself stays out of the log.
+        throw new Error(`the MCP store refused ${name}`);
+      }
+      const structured = result.structuredContent as { added?: unknown; skipped?: unknown } | undefined;
+      if (typeof structured?.added !== "number" || typeof structured?.skipped !== "number") {
+        throw new Error(`the MCP store's ${name} answered without added/skipped counts`);
+      }
+      return;
+    }
+  }
+
+  /** Find the one idempotent batch-append tool by what it advertises, and remember its name. */
+  private async discoverAppendTool(): Promise<string> {
     const { tools } = await this.store.listTools();
     const tool = appendTool(tools);
     if (!tool) {
@@ -86,13 +115,8 @@ export class Mirror {
         `the MCP store (${this.store.label}) offers no idempotent batch-append tool; it offers: ${tools.map((offered) => offered.name).join(", ") || "nothing"}`,
       );
     }
-    const result = await this.store.call(tool.name, { items });
-    // A refused append can quote the items it was sent, so the refusal itself stays out of the log.
-    if (result.isError) throw new Error(`the MCP store refused ${tool.name}`);
-    const structured = result.structuredContent as { added?: unknown; skipped?: unknown } | undefined;
-    if (typeof structured?.added !== "number" || typeof structured?.skipped !== "number") {
-      throw new Error(`the MCP store's ${tool.name} answered without added/skipped counts`);
-    }
+    this.appendToolName = tool.name;
+    return tool.name;
   }
 
   private async send() {

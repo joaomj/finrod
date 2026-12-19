@@ -105,8 +105,10 @@ not know how the server stores anything; if the server renamed its tools or
 moved off SQLite tomorrow, Finrod would not change. Without
 `FINROD_IMLADRIS_URL` and `FINROD_IMLADRIS_TOKEN`, Finrod remembers only
 what its context holds; with them but the server down, Finrod still runs
-and simply has no memory tools -- the cause is logged at start and on each
-failed call, and the copy retries every minute.
+and simply has no memory tools yet -- the cause is logged once, discovery
+retries every minute and the tools appear when the server answers, a
+failed call reports the tool unavailable, and the copy retries every
+minute.
 
 - **Writing.** Finrod copies every message of the user's stream with text
   to Imladris as items with `source` `finrod`, the message number as

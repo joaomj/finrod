@@ -283,12 +283,16 @@ test("every message reaches Imladris once: the log from before it, each new one,
     assert.ok(!server.output().includes("secret-said-while-down"), "the failure's log holds no message");
     await server.kill();
 
-    const appends = imladris.appends;
-    const requests = imladris.requests;
+    const statePath = join(dir, "profiles", "default", "imladris-mirror.json");
+    const readState = async () => JSON.parse(await readFile(statePath, "utf8")) as { threads: Record<string, number>; chatgpt: number };
+    const heldItems = imladris.items.length;
+    assert.ok((await readState()).threads[String(id)], "the mirror persisted its watermark before the restart");
     server = await startServer(dir, { hang: false, imladris: imladris.url });
-    await until("Finrod to contact Imladris at start", () => imladris.requests > requests);
-    await new Promise((resolve) => setTimeout(resolve, 500));
-    assert.equal(imladris.appends, appends, "a restart sends nothing Imladris already holds");
+    const afterRestart = await send(server.base, id, "said after restart", "request-0805");
+    await until("only the new exchange to reach Imladris", () => imladris.items.length === heldItems + 2);
+    const freshIds = [String(afterRestart.at(-2)!.id), String(afterRestart.at(-1)!.id)];
+    assert.deepEqual(imladris.items.slice(heldItems).map((item) => item.source_id), freshIds, "a restart resends nothing Imladris already holds");
+    await until("the watermark to advance past the new exchange", async () => (await readState()).threads[String(id)] === Number(freshIds[1]));
     assert.deepEqual(imladris.items.map((item) => Number(item.source_id)), [...imladris.items.map((item) => Number(item.source_id))].sort((a, b) => a - b), "messages arrive oldest first");
   } finally {
     await server.kill();
@@ -317,13 +321,26 @@ test("the ChatGPT import reaches Imladris once: the user's messages as theirs, C
     );
     await server.kill();
 
-    // Finrod's token cannot see ChatGPT's answers, so a restart may send the newest again; Imladris skips it.
+    const statePath = join(profile, "imladris-mirror.json");
+    const readState = async () => JSON.parse(await readFile(statePath, "utf8")) as { threads: Record<string, number>; chatgpt: number };
+    assert.equal((await readState()).chatgpt, 3, "the mirror persisted the import watermark before the restart");
     const held = imladris.items.length;
-    const requests = imladris.requests;
     server = await startServer(dir, { hang: false, imladris: imladris.url });
-    await until("Finrod to contact Imladris at start", () => imladris.requests > requests);
-    await new Promise((resolve) => setTimeout(resolve, 500));
-    assert.equal(imladris.items.length, held, "a restart adds nothing Imladris already holds");
+    const streamId = ((await (await call(`${server.base}/api/stream`)).json()) as { id: number }).id;
+    const watching = follow(server.base, streamId, answered);
+    await post(server.base, `/api/conversations/${streamId}/messages`, { text: "said after restart", requestId: "request-0806" });
+    const messages = (await watching).at(-1)!.messages;
+    await until("only the new exchange to reach Imladris", () => imladris.items.length === held + 2);
+    assert.deepEqual(
+      imladris.items.slice(held).map((item) => [item.source, item.source_id]),
+      messages.slice(-2).map((message) => ["finrod", String(message.id)]),
+      "a restart resends no stream messages and no ChatGPT import",
+    );
+    assert.equal(imported().length, 2, "the import still holds only its two messages");
+    await until("the stream watermark to advance and the import watermark to stay", async () => {
+      const state = await readState();
+      return state.threads[String(streamId)] === messages.at(-1)!.id && state.chatgpt === 3;
+    });
   } finally {
     await server.kill();
   }
@@ -417,6 +434,29 @@ test("memory reads only what the user and Finrod wrote and keeps the answer trus
     const author = (message: Message) => imladris.items.find((item) => item.source === "finrod" && item.source_id === String(message.id))!.author;
     assert.equal(author(remembered), "finrod", "an answer from memory stays trusted");
     assert.equal(author(read), "other", "an answer from the library is stored as text by others");
+  } finally {
+    await server.kill();
+  }
+});
+
+test("when memory discovery fails but the library answers, the reminder never points at a library search", async () => {
+  const imladris = await stubImladris();
+  imladris.items.push({ source: "x", source_id: "1", author: "other", at: "2026-12-01T00:00:00.000Z", text: "a stranger's post about lighthouses" });
+  const server = await startServer(await newDataDir(), { hang: false, imladris: imladris.url, imladrisToken: "not-the-memory-token" });
+  try {
+    const id = ((await (await call(`${server.base}/api/stream`)).json()) as { id: number }).id;
+    let sent = 0;
+    const send = async (text: string) => {
+      const answers = sent++;
+      const watching = follow(server.base, id, (state) => !state.live.busy && state.messages.filter((m) => m.role === "assistant").length > answers);
+      await post(server.base, `/api/conversations/${id}/messages`, { text, requestId: `library-only-request-${sent}` });
+      return (await watching).at(-1)!.messages;
+    };
+
+    const noted = (await send("note?")).at(-1)!;
+    assert.doesNotMatch(noted.text, /call \w+_search_items first/, "no recall reminder points at a library search");
+    assert.match((await send("library: lighthouse")).at(-1)!.text, /stranger's post/, "the library tools still work");
+    assert.match(server.output(), /Memory tools unavailable:/, "the failed memory discovery is logged");
   } finally {
     await server.kill();
   }
