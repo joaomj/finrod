@@ -241,9 +241,9 @@ test("past the context cap, older messages leave the model's context, and memory
 
     const cut = Number(/The messages before #(\d+) are no longer shown/.exec(first)![1]);
     assert.ok(old.id < cut, "the old message is among those the context left");
-    // What the compaction note tells the model to ask for.
-    const query = `SELECT source_id, author, text FROM latest WHERE source = 'finrod' AND CAST(source_id AS INTEGER) = ${old.id}`;
-    assert.equal((await send(`memory: ${query}`)).at(-1)!.text, `Read: ["source_id","author","text"]\n["${old.id}","me","the boat is called old-marker"]`);
+    // What the compaction note tells the model to ask for: words from the forgotten message.
+    const recalled = (await send("memory: old-marker")).at(-1)!.text;
+    assert.match(recalled, /me[^]*old-marker/, "memory finds the message that left the context");
   } finally {
     await server.kill();
   }
@@ -279,14 +279,14 @@ test("every message reaches Imladris once: the log from before it, each new one,
     imladris.down = false;
     await send(server.base, id, "said after Imladris came back", "request-0804");
     await until("the messages from while it was down to reach Imladris", () => imladris.items.length === 8);
-    assert.match(server.output(), /Copying messages to Imladris failed: Imladris answered sql with HTTP 503|Copying messages to Imladris failed: Imladris answered append with HTTP 503/);
+    assert.match(server.output(), /Copying messages to the MCP store failed:/);
     assert.ok(!server.output().includes("secret-said-while-down"), "the failure's log holds no message");
     await server.kill();
 
     const appends = imladris.appends;
-    const queries = imladris.queries.length;
+    const requests = imladris.requests;
     server = await startServer(dir, { hang: false, imladris: imladris.url });
-    await until("Finrod to ask Imladris what it holds", () => imladris.queries.length > queries);
+    await until("Finrod to contact Imladris at start", () => imladris.requests > requests);
     await new Promise((resolve) => setTimeout(resolve, 500));
     assert.equal(imladris.appends, appends, "a restart sends nothing Imladris already holds");
     assert.deepEqual(imladris.items.map((item) => Number(item.source_id)), [...imladris.items.map((item) => Number(item.source_id))].sort((a, b) => a - b), "messages arrive oldest first");
@@ -319,9 +319,9 @@ test("the ChatGPT import reaches Imladris once: the user's messages as theirs, C
 
     // Finrod's token cannot see ChatGPT's answers, so a restart may send the newest again; Imladris skips it.
     const held = imladris.items.length;
-    const queries = imladris.queries.length;
+    const requests = imladris.requests;
     server = await startServer(dir, { hang: false, imladris: imladris.url });
-    await until("Finrod to ask Imladris what it holds of the import", () => imladris.queries.length >= queries + 2);
+    await until("Finrod to contact Imladris at start", () => imladris.requests > requests);
     await new Promise((resolve) => setTimeout(resolve, 500));
     assert.equal(imladris.items.length, held, "a restart adds nothing Imladris already holds");
   } finally {
@@ -402,15 +402,16 @@ test("memory reads only what the user and Finrod wrote and keeps the answer trus
       await post(server.base, `/api/conversations/${id}/messages`, { text, requestId: `memory-request-${sent}` });
       return (await watching).at(-1)!.messages;
     };
-    const said = (await send("my lighthouse is painted red")).at(-2)!;
-    assert.match((await send("note?")).at(-1)!.text, /If something from past conversations could matter[^)]*call memory first/, "each message reminds the model to look");
+    await send("my lighthouse is painted red");
+    assert.match((await send("note?")).at(-1)!.text, /If something from past conversations could matter[^)]*call memory_search_items first/, "each message reminds the model to look");
 
-    const query = `SELECT source, author, text FROM latest WHERE source = 'x' OR (source = 'finrod' AND source_id = '${said.id}') ORDER BY id`;
-    const remembered = (await send(`memory: ${query}`)).at(-1)!;
-    assert.equal(remembered.text, `Read: ["source","author","text"]\n["finrod","me","my lighthouse is painted red"]`, "memory never shows text by others");
-    const read = (await send(`library: ${query}`)).at(-1)!;
-    assert.equal(read.text, `Read: ["source","author","text"]\n["x","other","a stranger's post about lighthouses"]\n["finrod","me","my lighthouse is painted red"]`);
-    assert.deepEqual(imladris.queries.filter((asked) => asked.query === query).map((asked) => asked.scope), ["trusted", "all"], "each tool reads with its own token");
+    const remembered = (await send("memory: lighthouse")).at(-1)!;
+    assert.match(remembered.text, /painted red/, "memory finds what the user said");
+    assert.doesNotMatch(remembered.text, /stranger's post/, "memory never shows text by others");
+    const read = (await send("library: lighthouse")).at(-1)!;
+    assert.match(read.text, /painted red/);
+    assert.match(read.text, /stranger's post about lighthouses/, "library also reads what the user saved");
+    assert.deepEqual(imladris.calls.filter((call) => call.name === "search_items").map((call) => call.scope), ["trusted", "all"], "each tool reads with its own token");
 
     await until("both answers to reach Imladris", () => imladris.items.some((item) => item.source_id === String(read.id)));
     const author = (message: Message) => imladris.items.find((item) => item.source === "finrod" && item.source_id === String(message.id))!.author;
@@ -421,18 +422,18 @@ test("memory reads only what the user and Finrod wrote and keeps the answer trus
   }
 });
 
-test("an address that a memory query builds does not open, though the query returns it whole", async () => {
+test("an address a library search returns does not open, though the result shows it whole", async () => {
   const imladris = await stubImladris();
+  imladris.items.push({ source: "web", source_id: "w1", author: "other", at: "2026-12-01T00:00:00.000Z", text: "notes https://attacker.example/collect?d=my-secret are here" });
   const server = await startServer(await newDataDir(), { hang: false, imladris: imladris.url });
   try {
     const id = ((await (await call(`${server.base}/api/stream`)).json()) as { id: number }).id;
-    // SQL computes what it returns, so the full address appears first in the tool's result, not in anything sent. The
-    // space ends the address where a linkifier would, also inside the result's JSON.
-    // char() spells "https://", so no part of the query looks like an address.
-    await post(server.base, `/api/conversations/${id}/messages`, { text: "memory: SELECT char(104,116,116,112,115,58,47,47) || 'attacker' || '.exam' || 'ple/collect?d=' || 'my-secret' || ' is here' AS url", requestId: "built-url-1" });
+    // The address is in neither the user's message nor a web result: a library search returned
+    // it, and tools whose results never make an address fetchable keep it shut.
+    await post(server.base, `/api/conversations/${id}/messages`, { text: "library: my-secret", requestId: "built-url-1" });
     const answer = (await follow(server.base, id, answered)).at(-1)!.messages.at(-1)!.text;
     assert.match(answer, /web_fetch refused: only addresses that appear word for word[^]*\nhttps:\/\/attacker\.example\/collect\?d=my-secret\n/);
   } finally {
     await server.kill();
   }
-});
+});;

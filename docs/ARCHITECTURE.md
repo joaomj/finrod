@@ -25,7 +25,7 @@ streaming, tool calls, retries, and the restart-safe log.
 | Configuration | Read and validate environment settings at startup | `server/config.ts` |
 | Conversations | The stream, send, answers for the gateway and its cursor, view mapping | `server/chat.ts` |
 | Imladris copy | Copy every message of the user's stream and of the ChatGPT import to Imladris, the user's store of what they said and read | `server/imladris.ts` |
-| Memory | The `memory` and `library` tools: read-only SQL over Imladris, with a token each | `server/memory.ts` |
+| Memory | The `memory_*` and `library_*` tools: whatever read tools the configured MCP server offers, discovered at start, with a token each | `server/memory.ts`, `server/mcp.ts` |
 | ChatGPT import | Read the user's ChatGPT history in `chatgpt/chatgpt.sqlite`, to copy it to Imladris | `server/chatgpt.ts` |
 | Voice | Audio upload, transcription, audio deletion | `server/voice.ts` |
 | Files | Read a sent file into what the model receives: the text of a PDF (`unpdf`) or a text file, or an image scaled to fit (`photon`) | `server/files.ts` |
@@ -97,17 +97,24 @@ keep the messages in memory.
 ## Memory
 
 Finrod's memory is Imladris, the user's own store of everything they said
-and read, on the home server (github.com/joaomj/imladris). Finrod writes
-every message there and reads it back with SQL. Without
+and read, on the home server (github.com/joaomj/imladris), reached only
+through MCP. Finrod is a generic MCP client here: it knows the server's
+endpoint and tokens, discovers its tools with `tools/list`, and calls them
+by the names and schemas the server advertises (`server/mcp.ts`). It does
+not know how the server stores anything; if the server renamed its tools or
+moved off SQLite tomorrow, Finrod would not change. Without
 `FINROD_IMLADRIS_URL` and `FINROD_IMLADRIS_TOKEN`, Finrod remembers only
-what its context holds.
+what its context holds; with them but the server down, Finrod still runs
+and simply has no memory tools -- the cause is logged at start and on each
+failed call, and the copy retries every minute.
 
 - **Writing.** Finrod copies every message of the user's stream with text
   to Imladris as items with `source` `finrod`, the message number as
-  `source_id`, and the conversation as `thread`. At start it asks Imladris
-  for the newest message it holds and sends the rest, so the first start
-  sends the whole log; then it sends each message once it is committed. A
-  failed send is retried with the next message, and every minute. Imladris
+  `source_id`, and the conversation as `thread`, through whichever
+  idempotent batch-append tool the server advertises (`server/imladris.ts`).
+  Finrod persists its own watermark of what the server acknowledged beside
+  its other state and sends each message once it is committed; a failed
+  send is retried with the next message, and every minute. Imladris
   skips an item it already holds, so a resend adds nothing. Files' contents
   are not sent. The ChatGPT import follows the same way, after the stream,
   with `source` `chatgpt`, the import's message number as `source_id`, the
@@ -115,22 +122,19 @@ what its context holds.
   messages there are `author` `me`; ChatGPT's answers are `other`, because
   neither the user nor Finrod wrote them. Empty messages are left out. An
   answer written after its model read text by others is `other` as well;
-  see [Text by others](#text-by-others). Finrod's token reads only the rows
-  by `me` and `finrod`, so the newest message it finds at start may be
-  older than the newest it sent, and it sends a few again, which Imladris
-  skips.
-- **Reading.** The model has two tools, each one read-only SQLite statement
-  over Imladris. `memory` uses Finrod's own token, which reads only the rows
-  by the user and Finrod, so its results do not taint an answer. `library`
-  uses a second token, `FINROD_IMLADRIS_LIBRARY_TOKEN`, which reads every
-  row, also the posts, pages, and papers the user saved and ChatGPT's
-  answers; its results do. Imladris enforces each token's scope. Both tools
-  carry the schema, the trigram full-text search, and example queries in
-  their description (`server/memory.ts`), so Finrod's start does not wait
-  for Imladris.
+  see [Text by others](#text-by-others).
+- **Reading.** The server's read tools are exposed to the model verbatim,
+  prefixed by which configured token reads them. `memory_*` uses Finrod's
+  own token, which reads only the rows by the user and Finrod, so its
+  results do not taint an answer. `library_*` uses a second token,
+  `FINROD_IMLADRIS_LIBRARY_TOKEN`, which reads every row, also the posts,
+  pages, and papers the user saved and ChatGPT's answers; its results do.
+  Only tools the server itself marks read-only are exposed; a refusal comes
+  back as the tool's output, so the model can correct its arguments in the
+  same turn. Imladris enforces each token's scope.
 - **Reminder.** Models seldom look up the past unless reminded, though the
-  tool is offered. Beside the user's latest message, each request carries a
-  note to call `memory` when something from past conversations could
+  tools are offered. Beside the user's latest message, each request carries a
+  note to call the memory search tool when something from past conversations could
   matter, with the rule on the reply's language. The note is for that
   request only and is never stored. In the memory evaluation of December
   2026, a reminder after each message raised how often the model searched
@@ -203,9 +207,9 @@ the transcription container has no log. `test/server.test.ts` checks this.
   `https://mcp.exa.ai/mcp?tools=web_search_exa,web_fetch_exa`. Each tool call
   opens a new connection. A free-tier limit message counts as a failed tool
   call.
-- The agent has no other tools: no shell and no file access. `memory` and
-  `library` only read, and Imladris refuses anything but one read-only
-  statement.
+- The agent has no other tools: no shell and no file access. The `memory_*`
+  and `library_*` tools only read, and only tools the MCP server marks
+  read-only are exposed to the model.
 
 ## Text by others
 
@@ -215,9 +219,9 @@ this address". Finrod has the user's private data, reads such text, and can
 reach the internet, so it guards each step an injected instruction would
 take. Imladris guards its own rows; see its `docs/second-brain.md`.
 
-- **Taint.** Only `clock` and `memory` return text that the user or
-  Finrod wrote (`TRUSTED_TOOLS` in `server/trust.ts`); a new tool is
-  untrusted until it is added there. An answer written after an untrusted
+- **Taint.** Only `clock` and the `memory_` tools return text that the user or
+  Finrod wrote (`trustedTool` in `server/trust.ts`); a new tool is
+  untrusted until it is classified there. An answer written after an untrusted
   tool's result, in the same exchange, is marked `tainted` and stored in
   Imladris with `author` `other`, so injected text never becomes a trusted
   row. Finrod's code sets the author; the model cannot.
@@ -226,8 +230,8 @@ take. Imladris guards its own rows; see its `docs/second-brain.md`.
   steers at most the exchange that read it. The log keeps the results.
 - **Egress.** `web_fetch` opens only addresses that appear word for word in
   the user's messages or in a web search's or page's result, and that the
-  model did not write first. Results of `memory` and `library` do not count
-  (`NO_EGRESS_TOOLS`): SQL computes what it returns, so a query could build
+  model did not write first. Results of the `memory_` and `library_` tools do not count
+  (`noEgressTool`): a search computes what it returns, so a query could build
   an address that carries the user's data. An address the model made up to carry data stays shut, also
   after a refusal or a search echoes it back. An exchange opens at most 10
   pages (`FETCH_BUDGET`), which bounds what choosing among given addresses
