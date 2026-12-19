@@ -4,6 +4,12 @@ This file records user-facing changes.
 
 ## [Unreleased]
 
+## [0.20.1] - 2026-12-19
+
+### Changed
+
+- Memory is read through a generic MCP client: Finrod discovers the memory server's read tools with `tools/list` and exposes them verbatim, instead of writing SQL against its schema. Discovery retries every minute, so memory tools appear without a restart when the server comes back. This replaces the `sql` tool Imladris removed.
+
 ## [0.20.0] - 2026-12-19
 
 ### Added
