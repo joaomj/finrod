@@ -3,16 +3,24 @@ import { GenerationTask, defineExtension, hook } from "@earendil-works/pi-durabl
 import MarkdownIt from "markdown-it";
 
 /**
- * Tools whose results hold only what the user or Finrod wrote. Every other tool's result may carry text by strangers,
- * which can hide instructions for the model, so a new tool is untrusted until it is added here.
+ * Tools whose results hold only what the user or Finrod wrote: the clock, and every read tool
+ * reached with Finrod's own token (the `memory_` prefix). Every other tool's result may carry
+ * text by strangers, which can hide instructions for the model, so a new tool is untrusted
+ * until it is classified here.
  */
-export const TRUSTED_TOOLS: ReadonlySet<string> = new Set(["clock", "memory"]);
+export function trustedTool(name: string): boolean {
+  return name === "clock" || name.startsWith("memory_");
+}
 
 /**
- * Tools whose results never make an address fetchable. SQL computes what it returns, so a query can build an address
- * that carries the user's data without writing it anywhere; an address the user sent is in the conversation anyway.
+ * Tools whose results never make an address fetchable. A search computes what it returns, so a
+ * query can build an address that carries the user's data without writing it anywhere; an
+ * address the user sent is in the conversation anyway. The `memory_` and `library_` prefixes
+ * are the read tools of the two configured MCP connections.
  */
-export const NO_EGRESS_TOOLS: ReadonlySet<string> = new Set(["memory", "library"]);
+export function noEgressTool(name: string): boolean {
+  return name.startsWith("memory_") || name.startsWith("library_");
+}
 
 /** Most pages `web_fetch` opens in one exchange; each page it may choose among is a few bits an injection could send out. */
 export const FETCH_BUDGET = 10;
@@ -43,7 +51,7 @@ export const quarantine = defineExtension({
       beforeRequest: ({ messages }) => {
         const exchange = messages.findLastIndex((message) => message.role === "user");
         const kept = messages.map((message, index): Message =>
-          index < exchange && message.role === "toolResult" && !TRUSTED_TOOLS.has(message.toolName)
+          index < exchange && message.role === "toolResult" && !trustedTool(message.toolName)
             ? { ...message, content: [{ type: "text", text: QUARANTINED.replace("{{tool}}", message.toolName) }] }
             : message,
         );

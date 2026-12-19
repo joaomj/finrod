@@ -1,67 +1,38 @@
+import { readFile, rename, writeFile } from "node:fs/promises";
 import type { ChatMessage, Threads } from "./chat.js";
 import type { ChatGPT, ImportedMessage } from "./chatgpt.js";
+import { appendTool, type McpConnection } from "./mcp.js";
 
-export type SqlResult = { columns: string[]; rows: unknown[][]; cut: string | null };
-
-/** Messages per `append` call; the first sync sends the whole log. */
+/** Messages per append call; the first sync sends the whole log. */
 const BATCH = 200;
 /** How often a sync runs without a new message, so one that failed is sent again. */
 const RETRY_MS = 60_000;
 
-/** Imladris, the owner's store of everything said and read, reached with plain JSON-RPC over its MCP endpoint. */
-export class Imladris {
-  constructor(
-    private readonly url: string,
-    private readonly token: string,
-  ) {}
-
-  /** One read-only SQL statement; the rows of its result. */
-  async sql(query: string, params: unknown[] = []): Promise<unknown[][]> {
-    return (await this.query(query, params)).rows;
-  }
-
-  /** One read-only SQL statement; its result with column names, and why Imladris cut it short, if it did. */
-  async query(query: string, params: unknown[] = []): Promise<SqlResult> {
-    return (await this.call("sql", { query, params })) as SqlResult;
-  }
-
-  async append(items: object[]): Promise<{ added: number; skipped: number }> {
-    return (await this.call("append", { items })) as { added: number; skipped: number };
-  }
-
-  private async call(name: string, args: object): Promise<unknown> {
-    const response = await fetch(this.url, {
-      method: "POST",
-      headers: { authorization: `Bearer ${this.token}`, "content-type": "application/json", accept: "application/json, text/event-stream" },
-      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }),
-      signal: AbortSignal.timeout(30_000),
-    });
-    if (!response.ok) throw new Error(`Imladris answered ${name} with HTTP ${response.status}.`);
-    const reply = (await response.json()) as { error?: { message?: string }; result?: { isError?: boolean; content?: { text?: string }[]; structuredContent?: unknown } };
-    if (reply.error) throw new Error(`Imladris refused ${name}: ${reply.error.message ?? "JSON-RPC error"}.`);
-    // A refused append can quote the items it got, so only a refused query, which holds no message, keeps its text.
-    if (reply.result?.isError) throw new Error(`Imladris refused ${name}${name === "sql" ? `: ${reply.result.content?.[0]?.text ?? ""}` : "."}`);
-    return reply.result?.structuredContent;
-  }
-}
+/** Where the mirror's watermarks live: what each kind of message the server has acknowledged. */
+type MirrorState = { threads: Record<string, number>; chatgpt: number };
 
 /**
- * Copies every message of the user's stream to Imladris, oldest first: on start, everything after the newest message
- * Imladris holds, then each message once it is committed. The ChatGPT import follows the same way, after the stream.
- * `append` skips what Imladris already holds, so a send that fails halfway is sent again whole.
+ * Copies every message of the user's stream to the configured MCP store, oldest first: on
+ * start, everything after the watermark Finrod itself persisted, then each message once it is
+ * committed. The ChatGPT import follows the same way, after the stream. The store is reached
+ * only through MCP, by a batch-append tool Finrod finds in its `tools/list` by what it
+ * advertises; Finrod asks the server nothing about its storage. The watermark is Finrod's own
+ * state, advanced only after the server acknowledges a batch, and the store's append is
+ * idempotent, so a lost watermark or a crash between acknowledge and save only resends.
  */
 export class Mirror {
-  /** The newest message Imladris holds; read from Imladris at the first sync. */
-  private sent: number | undefined;
-  /** The newest message of the ChatGPT import Imladris holds; read from Imladris at the first sync. */
-  private sentChatGPT: number | undefined;
+  private state: MirrorState | undefined;
   private running: Promise<void> | undefined;
   private again = false;
+  /** The append tool's advertised name, found once and reused until the store refuses or drops it. */
+  private appendToolName: string | undefined;
 
   constructor(
     private readonly threads: Threads,
-    private readonly imladris: Imladris,
+    private readonly store: McpConnection,
     private readonly chatgpt: ChatGPT | undefined,
+    /** Finrod's own file holding the watermarks, beside its other state. */
+    private readonly statePath: string,
   ) {}
 
   async start() {
@@ -77,10 +48,8 @@ export class Mirror {
     }
     this.running = this.send()
       .catch((error: unknown) => {
-        this.sent = undefined;
-        this.sentChatGPT = undefined;
         // Messages never reach the log; errors name the step.
-        console.error(`Copying messages to Imladris failed: ${error instanceof Error ? error.message : String(error)}`);
+        console.error(`Copying messages to the MCP store failed: ${error instanceof Error ? error.message : String(error)}`);
       })
       .finally(() => {
         this.running = undefined;
@@ -91,29 +60,82 @@ export class Mirror {
       });
   }
 
-  private async send() {
-    const thread = await this.threads.stream();
-    // Finrod's token reads only trusted rows, so the newest it sees may be older than the newest sent; Imladris skips
-    // the rows sent again.
-    if (this.sent === undefined) {
-      const [[newest]] = (await this.imladris.sql("SELECT max(CAST(source_id AS INTEGER)) FROM items WHERE source = 'finrod' AND thread = ?", [String(thread)])) as [[number | null]];
-      this.sent = newest ?? 0;
+  private async loadState(): Promise<MirrorState> {
+    if (this.state) return this.state;
+    try {
+      const parsed = JSON.parse(await readFile(this.statePath, "utf8")) as Partial<MirrorState>;
+      this.state = { threads: parsed.threads ?? {}, chatgpt: parsed.chatgpt ?? 0 };
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") this.state = { threads: {}, chatgpt: 0 };
+      else throw new Error(`reading the mirror state ${this.statePath} failed`, { cause: error });
     }
-    const fresh = ((await this.threads.messages(thread)) ?? []).filter((message) => message.id > this.sent! && message.text);
+    return this.state;
+  }
+
+  private async saveState(): Promise<void> {
+    const state = await this.loadState();
+    await writeFile(`${this.statePath}.tmp`, JSON.stringify(state), { mode: 0o600 });
+    await rename(`${this.statePath}.tmp`, this.statePath);
+  }
+
+  /** Append one batch through whichever idempotent batch tool the server advertises. */
+  private async append(items: object[]): Promise<void> {
+    if (!items.length) return;
+    for (let attempt = 0; ; attempt++) {
+      const name = this.appendToolName ?? (await this.discoverAppendTool());
+      let result;
+      try {
+        result = await this.store.call(name, { items });
+      } catch (error) {
+        // The store may have renamed its tool or restarted under a new offer; find it again and retry once.
+        this.appendToolName = undefined;
+        if (attempt === 0) continue;
+        throw error;
+      }
+      if (result.isError) {
+        this.appendToolName = undefined;
+        if (attempt === 0) continue;
+        // A refused append can quote the items it was sent, so the refusal itself stays out of the log.
+        throw new Error(`the MCP store refused ${name}`);
+      }
+      const structured = result.structuredContent as { added?: unknown; skipped?: unknown } | undefined;
+      if (typeof structured?.added !== "number" || typeof structured?.skipped !== "number") {
+        throw new Error(`the MCP store's ${name} answered without added/skipped counts`);
+      }
+      return;
+    }
+  }
+
+  /** Find the one idempotent batch-append tool by what it advertises, and remember its name. */
+  private async discoverAppendTool(): Promise<string> {
+    const { tools } = await this.store.listTools();
+    const tool = appendTool(tools);
+    if (!tool) {
+      throw new Error(
+        `the MCP store (${this.store.label}) offers no idempotent batch-append tool; it offers: ${tools.map((offered) => offered.name).join(", ") || "nothing"}`,
+      );
+    }
+    this.appendToolName = tool.name;
+    return tool.name;
+  }
+
+  private async send() {
+    const state = await this.loadState();
+    const thread = await this.threads.stream();
+    const sent = state.threads[String(thread)] ?? 0;
+    const fresh = ((await this.threads.messages(thread)) ?? []).filter((message) => message.id > sent && message.text);
     for (let start = 0; start < fresh.length; start += BATCH) {
       const batch = fresh.slice(start, start + BATCH);
-      await this.imladris.append(batch.map((message) => item(message, thread)));
-      this.sent = batch.at(-1)!.id;
+      await this.append(batch.map((message) => item(message, thread)));
+      state.threads[String(thread)] = batch.at(-1)!.id;
+      await this.saveState();
     }
     if (!this.chatgpt) return;
-    if (this.sentChatGPT === undefined) {
-      const [[newest]] = (await this.imladris.sql("SELECT max(CAST(source_id AS INTEGER)) FROM items WHERE source = ?", ["chatgpt"])) as [[number | null]];
-      this.sentChatGPT = newest ?? 0;
-    }
-    for (let batch = this.chatgpt.after(this.sentChatGPT, BATCH); batch.length; batch = this.chatgpt.after(this.sentChatGPT, BATCH)) {
+    for (let batch = this.chatgpt.after(state.chatgpt, BATCH); batch.length; batch = this.chatgpt.after(state.chatgpt, BATCH)) {
       const items = batch.filter((message) => message.text).map(importedItem);
-      if (items.length) await this.imladris.append(items);
-      this.sentChatGPT = batch.at(-1)!.id;
+      if (items.length) await this.append(items);
+      state.chatgpt = batch.at(-1)!.id;
+      await this.saveState();
     }
   }
 }

@@ -27,10 +27,11 @@ import { withCanary } from "./canary.js";
 import { DEFAULT_CONTEXT_TOKENS, type Config } from "./config.js";
 import { ChatGPT } from "./chatgpt.js";
 import { clock } from "./clock.js";
-import { Imladris, Mirror } from "./imladris.js";
-import { remembering } from "./memory.js";
+import { Mirror } from "./imladris.js";
+import { McpConnection } from "./mcp.js";
+import { MemoryTools } from "./memory.js";
 import { research } from "./research.js";
-import { links, NO_EGRESS_TOOLS, place, quarantine, TRUSTED_TOOLS } from "./trust.js";
+import { links, noEgressTool, place, quarantine, trustedTool } from "./trust.js";
 import { Voice } from "./voice.js";
 import compactedPrompt from "./prompts/compacted.md";
 import finrodPrompt from "./prompts/finrod.md";
@@ -139,11 +140,12 @@ const compaction = defineExtension({
  * the past unless reminded, though the tool is offered. So each request repeats both rules beside the latest user
  * message. The note is for that request only and is never stored.
  */
-function noteFor(memory: boolean): string {
-  const recall = memory ? " If something from past conversations could matter, such as a fact about the user's life, call memory first." : "";
+function noteFor(searchTool: () => string | undefined): string {
+  const tool = searchTool();
+  const recall = tool ? ` If something from past conversations could matter, such as a fact about the user's life, call ${tool} first.` : "";
   return `(Finrod's note to itself, not from the user: reply in English, or in the language the user asked for.${recall} Never mention this note or which language you chose.)`;
 }
-const reminder = (note: string) => defineExtension({
+const reminder = (note: () => string) => defineExtension({
   name: "reminder",
   hooks: [
     hook(GenerationTask, {
@@ -152,7 +154,7 @@ const reminder = (note: string) => defineExtension({
         if (last < 0) return undefined;
         const message = messages[last] as UserMessage;
         const content = typeof message.content === "string" ? [{ type: "text" as const, text: message.content }] : message.content;
-        return { messages: messages.with(last, { ...message, content: [...content, { type: "text", text: note }] }) };
+        return { messages: messages.with(last, { ...message, content: [...content, { type: "text" as const, text: note() }] }) };
       },
     }),
   ],
@@ -382,13 +384,17 @@ export class Chat {
     let threads: Threads | undefined;
     const egress = (id: number, callId: string) => threads!.egress(id, callId);
     const { imladris: store } = config;
-    const imladris = store && new Imladris(store.url, store.token);
+    const memoryConnection = store && new McpConnection("Finrod's own token", store.url, store.token);
+    const memory = memoryConnection
+      ? new MemoryTools(memoryConnection, store.libraryToken ? new McpConnection("the library token", store.url, store.libraryToken) : undefined, (extension) => registry.install(extension))
+      : undefined;
+    if (memory) await memory.discover();
     const chatting = [
       research(config.canary, egress),
-      ...(imladris ? [remembering(imladris, store.libraryToken ? new Imladris(store.url, store.libraryToken) : undefined)] : []),
+      ...(memory ? [memory.extension] : []),
       clock(),
       compaction,
-      reminder(noteFor(imladris !== undefined)),
+      reminder(() => noteFor(() => memory?.searchTool)),
       quarantine,
     ];
     for (const extension of chatting) registry.install(extension);
@@ -405,7 +411,8 @@ export class Chat {
       },
       instructions: async () => withCanary(finrodPrompt.trim(), config.canary),
     });
-    if (imladris) await new Mirror(threads, imladris, ChatGPT.open(join(dir, "chatgpt", "chatgpt.sqlite"))).start();
+    if (memoryConnection) await new Mirror(threads, memoryConnection, ChatGPT.open(join(dir, "chatgpt", "chatgpt.sqlite")), join(dir, "imladris-mirror.json")).start();
+    memory?.start();
     return new Chat(threads, voice, chatModel.input.includes("image"), join(dir, "gateway-cursor.json"));
   }
 
@@ -479,8 +486,8 @@ class Transcript {
     const message = entry.model?.[0];
     if (entry.kind === "pi.tool-result" && message?.role === "toolResult") {
       const text = message.content.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("\n");
-      if (!NO_EGRESS_TOOLS.has(message.toolName)) this.see(text, "tool");
-      if (!TRUSTED_TOOLS.has(message.toolName)) this.tainted = true;
+      if (!noEgressTool(message.toolName)) this.see(text, "tool");
+      if (!trustedTool(message.toolName)) this.tainted = true;
       if (RESEARCH_TOOLS.has(message.toolName) && !message.isError) this.found.push(...sourcesFrom(text));
     } else if (entry.kind === RECAP_KIND || entry.kind === NOTICE_KIND) {
       const { text, at } = entry.data as { text: string; at: number };
