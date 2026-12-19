@@ -68,7 +68,7 @@ personal facts, so it stays in Git.
 
 ### How to run it
 
-1. Log in to Proton Pass with `pass-cli`. `scripts/model-eval/secrets.pass` names the Proton Pass items that the server
+1. Log in to Proton Pass with `pass-cli`. `run.sh` reads the fields of the Proton Pass items that the server
    uses: `finrod-llm-key` and `imladris-token-finrod` in the `minipc` vault.
 2. Run the cases with the first model:
 

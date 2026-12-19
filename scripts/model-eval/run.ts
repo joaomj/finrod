@@ -68,7 +68,7 @@ if (!Number.isFinite(turnTimeoutMs) || turnTimeoutMs < 10_000) fail(`--turn-time
 const env = Object.fromEntries(
   ["OPENROUTER_API_KEY", "FINROD_IMLADRIS_URL", "FINROD_IMLADRIS_TOKEN", "FINROD_IMLADRIS_LIBRARY_TOKEN"].map((name) => {
     const value = process.env[name];
-    if (!value || value.startsWith("pass://")) fail(`${name} is not set. Run this through scripts/model-eval/run.sh, which reads it from Proton Pass.`);
+    if (!value) fail(`${name} is not set. Run this through scripts/model-eval/run.sh, which reads it from Proton Pass.`);
     return [name, value];
   }),
 ) as { [name: string]: string };
