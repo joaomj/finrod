@@ -12,6 +12,8 @@ The evaluation has two separate steps:
 2. The evaluation step. A Pi agent reads the records, hides which model wrote what, and has two judge subagents grade
    them. The agent then joins the grades into a report with a decision.
 
+[Model evaluation results](MODEL-EVAL-RESULTS.md) records what each round found.
+
 ## What a good model must do
 
 Finrod is a personal assistant that people talk to from a phone. A replacement model must do two things well:
