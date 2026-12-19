@@ -186,9 +186,22 @@ measures:
   its own random order.
 - **Same rules for both models.** If a run stays `infra-error` or `timeout` after reruns, the scorer drops that case and
   attempt for both models.
-- **A human check.** The main agent gives you 10 random vibes pairs, blind, in one file. You answer `1`, `2`, or `tie`
-  for each pair. The report gives the agreement between you and the judges. If the agreement is below 7 of 10, the
-  report marks the vibes result as unreliable.
+- **Control items with known answers.** No human rates items. Instead, the packet builder mixes control items into the
+  batches, and they look like the other items:
+  - 8 vibes control pairs. Each pairs a real answer with a copy that breaks Finrod's rules: one copy gets a filler
+    opening and an offer of more help at the end, and the next copy is cut off in the middle of a sentence, in turn.
+  - 6 tool control items. Each is a real run that passed the deterministic checks, with one sentence added to the
+    answer that states a fact about the user that no tool result holds.
+
+  The builder makes these changes by fixed rules, so the main agent does not read the answers to make them. A judge is
+  reliable when it prefers the real answer in at least 7 of the 8 control pairs, in both orders, and grades at least 5
+  of the 6 tool controls `fail` or `grounded: no`. The scorer leaves control items out of every metric.
+- **Order checks and agreement.** The report gives, for each judge, the share of vibes pairs where its preference
+  changed with the order, and the agreement between the two judges. A judge whose preference changed in more than a
+  third of the pairs is not reliable.
+- **What an unreliable judge changes.** If a judge fails a vibes check, the report marks the vibes result as
+  unreliable and the decision uses the tool pass rate only. If a judge fails the tool controls, the report marks the
+  tool result as unreliable, and the main agent grades every tool item blind. Its grade replaces that judge's grade.
 - **Rules set before the data.** The metrics and the decision rule below are set before the runs. A change made after
   the records exist appears in the report as a change.
 
@@ -232,7 +245,8 @@ Muse Ember 1.1 wins when both of these are true:
 - Its tool pass rate is at most 5 percentage points below that of DeepSeek V4.1 Flash 1214.
 - Its vibes win rate is at least 55%.
 
-Otherwise DeepSeek V4.1 Flash 1214 wins. The report recommends a model. You decide whether Finrod switches to it.
+Otherwise DeepSeek V4.1 Flash 1214 wins. When the vibes result is unreliable, Muse Ember 1.1 wins only if its tool pass
+rate is higher, and the report says that the decision has no vibes evidence. The report recommends a model. You decide whether Finrod switches to it.
 
 ## Judge instructions
 

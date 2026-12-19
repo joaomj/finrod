@@ -79,6 +79,12 @@ V4.1 Flash 1214 had more failed `memory` calls. When it settles a disagreement b
 call in an item can hint at the model. The report of the quality evaluation repeats this bias. A fresh subagent can
 settle the disagreements instead, to remove it.
 
+### Changes to the method after the runs
+
+- The human check of 10 vibes pairs was removed, because the user does not rate items. Control items with known
+  answers, order checks, and the agreement between the judges replace it. The decision rule gained a case for an
+  unreliable vibes result. Both changes were made after the records existed and before any item was graded.
+
 ### Problems during the run step
 
 - `pass-cli run` did not resolve `pass://minipc/finrod-llm-key/api-key`, and `pass-cli item view --item-title` read a
