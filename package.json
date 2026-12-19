@@ -7,7 +7,7 @@
     "node": ">=22.19.0"
   },
   "scripts": {
-    "check": "tsc --noEmit -p server && tsc --noEmit -p test && tsc --noEmit -p gateway",
+    "check": "tsc --noEmit -p server && tsc --noEmit -p test && tsc --noEmit -p gateway && tsc --noEmit -p scripts/model-eval",
     "build": "npm run check && node scripts/build.mjs",
     "start": "node dist/server/main.js",
     "test": "npm run build && node --test --test-force-exit test/*.test.ts"

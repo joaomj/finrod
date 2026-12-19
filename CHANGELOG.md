@@ -4,6 +4,11 @@ This file records user-facing changes.
 
 ## [Unreleased]
 
+### Added
+
+- `FINROD_MODEL=deepseek/deepseek-v4.1-flash-1214` and `FINROD_MODEL=meta/muse-ember-1.1` work. pi-ai's model catalog lacks both, so Finrod adds them with OpenRouter's limits and prices.
+- `scripts/model-eval/run.sh` runs a fixed set of chat cases with one model through Finrod's chat and records the answers, tool calls, and costs for a later evaluation. It reads your Imladris memory and writes nothing to it. See [Model evaluation](docs/MODEL-EVAL.md).
+
 ## [0.20.0] - 2026-12-19
 
 ### Added

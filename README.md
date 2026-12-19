@@ -91,4 +91,5 @@ sets an aspiration—not a claim that software possesses his wisdom or virtue.
 | [Roadmap](docs/ROADMAP.md) | What comes next |
 | [Architecture](docs/ARCHITECTURE.md) | Components, request flow, storage, and files |
 | [Operations](docs/OPERATIONS.md) | Configuration, install, voice, the Matrix server, updates, backup, and troubleshooting |
+| [Model evaluation](docs/MODEL-EVAL.md) | How Finrod compares chat models on tool calls and tone before a switch |
 | [Changelog](CHANGELOG.md) | Versioned changes |

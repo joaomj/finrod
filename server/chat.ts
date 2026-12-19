@@ -65,6 +65,38 @@ const MISSING_MODELS: Model<"openai-completions">[] = [
     maxTokens: 65_536,
     compat: { supportsDeveloperRole: false, thinkingFormat: "openrouter", supportsStrictMode: true, sendSessionAffinityHeaders: true },
   },
+  {
+    type: "chat",
+    id: "deepseek/deepseek-v4.1-flash-1214",
+    name: "DeepSeek: DeepSeek V4.1 Flash 1214",
+    api: "openai-completions",
+    baseUrl: "https://openrouter.ai/api/v1",
+    provider: "openrouter",
+    reasoning: true,
+    thinkingLevelMap: { off: "none", minimal: null, low: "low", medium: null, high: "high", xhigh: null, max: "max" },
+    input: ["text", "image"],
+    inputLimits: { images: { resize: { maxWidth: 2000, maxHeight: 2000, maxBytes: 4_718_592, jpegQuality: 80 } } },
+    cost: { input: 0.15, output: 0.6, cacheRead: 0.003, cacheWrite: 0 },
+    contextWindow: 1_048_576,
+    maxTokens: 393_216,
+    compat: { supportsDeveloperRole: false, thinkingFormat: "openrouter", supportsStrictMode: true, sendSessionAffinityHeaders: true, requiresReasoningContentOnAssistantMessages: true },
+  },
+  {
+    type: "chat",
+    id: "meta/muse-ember-1.1",
+    name: "Meta: Muse Ember 1.1",
+    api: "openai-completions",
+    baseUrl: "https://openrouter.ai/api/v1",
+    provider: "openrouter",
+    reasoning: true,
+    thinkingLevelMap: { off: null, minimal: "minimal", low: "low", medium: "medium", high: "high", xhigh: "xhigh", max: "max" },
+    input: ["text", "image"],
+    inputLimits: { images: { resize: { maxWidth: 2000, maxHeight: 2000, maxBytes: 4_718_592, jpegQuality: 80 } } },
+    cost: { input: 0.07, output: 0.35, cacheRead: 0.002, cacheWrite: 0 },
+    contextWindow: 1_048_576,
+    maxTokens: 943_718,
+    compat: { supportsDeveloperRole: false, thinkingFormat: "openrouter", supportsStrictMode: true, sendSessionAffinityHeaders: true },
+  },
 ];
 
 function privateOpenRouter(): ReturnType<typeof openrouterProvider> {
@@ -364,49 +396,10 @@ export class Chat {
   }
 
   static async open(config: Config): Promise<Chat> {
-    const models = createModels();
-    models.setProvider(privateOpenRouter());
-    const chatModel = models.getModel("openrouter", config.model);
-    if (!chatModel) {
-      throw new Error(`FINROD_MODEL "${config.model}" is not in Finrod's OpenRouter catalog. Set it to a model ID that pi-ai lists, or add the model to MISSING_MODELS in server/chat.ts.`);
-    }
-    if (config.contextTokens !== undefined && config.contextTokens > chatModel.contextWindow) {
-      throw new Error(`FINROD_CONTEXT_TOKENS ${config.contextTokens} is more than the ${chatModel.contextWindow} tokens FINROD_MODEL "${config.model}" can read. Set it to ${chatModel.contextWindow} or less.`);
-    }
-    const contextTokens = config.contextTokens ?? (chatModel.contextWindow > DEFAULT_CONTEXT_TOKENS ? DEFAULT_CONTEXT_TOKENS : undefined);
-    const dir = join(config.dataDir, "profiles", config.profile);
-    await mkdir(dir, { recursive: true, mode: 0o700 });
+    const { threads, imladris, readsImages, dir } = await openThreads(config);
     const voice = await Voice.open(join(dir, "voice"), config.transcribeCommand);
-    const registry = createRegistry();
-    // `web_fetch` asks `threads`, which opens below, what the conversation has seen.
-    let threads: Threads | undefined;
-    const egress = (id: number, callId: string) => threads!.egress(id, callId);
-    const { imladris: store } = config;
-    const imladris = store && new Imladris(store.url, store.token);
-    const chatting = [
-      research(config.canary, egress),
-      ...(imladris ? [remembering(imladris, store.libraryToken ? new Imladris(store.url, store.libraryToken) : undefined)] : []),
-      clock(),
-      compaction,
-      reminder(noteFor(imladris !== undefined)),
-      quarantine,
-    ];
-    for (const extension of chatting) registry.install(extension);
-    const model = { provider: "openrouter", modelId: config.model };
-    threads = await Threads.open({
-      models,
-      registry,
-      model,
-      storage: await openNodeSqliteStorage(join(dir, "finrod.sqlite")),
-      // pi-durable compacts at the model's window less `reserveTokens`, so this moves that point to FINROD_CONTEXT_TOKENS.
-      settings: {
-        extensions: chatting,
-        ...(contextTokens === undefined ? {} : { compaction: { modelOverrides: { [`openrouter/${config.model}`]: { reserveTokens: chatModel.contextWindow - contextTokens } } } }),
-      },
-      instructions: async () => withCanary(finrodPrompt.trim(), config.canary),
-    });
     if (imladris) await new Mirror(threads, imladris, ChatGPT.open(join(dir, "chatgpt", "chatgpt.sqlite"))).start();
-    return new Chat(threads, voice, chatModel.input.includes("image"), join(dir, "gateway-cursor.json"));
+    return new Chat(threads, voice, readsImages, join(dir, "gateway-cursor.json"));
   }
 
   /** Settles when the store closes; `failed` means the process must restart. */
@@ -417,6 +410,54 @@ export class Chat {
   close() {
     return this.threads.close();
   }
+}
+
+/**
+ * The profile's conversations with the chat model and its tools, without voice and without the copy to Imladris, which
+ * `Chat.open` adds. Its `memory` and `library` tools only read Imladris.
+ */
+export async function openThreads(config: Config): Promise<{ threads: Threads; imladris: Imladris | undefined; readsImages: boolean; dir: string }> {
+  const models = createModels();
+  models.setProvider(privateOpenRouter());
+  const chatModel = models.getModel("openrouter", config.model);
+  if (!chatModel) {
+    throw new Error(`FINROD_MODEL "${config.model}" is not in Finrod's OpenRouter catalog. Set it to a model ID that pi-ai lists, or add the model to MISSING_MODELS in server/chat.ts.`);
+  }
+  if (config.contextTokens !== undefined && config.contextTokens > chatModel.contextWindow) {
+    throw new Error(`FINROD_CONTEXT_TOKENS ${config.contextTokens} is more than the ${chatModel.contextWindow} tokens FINROD_MODEL "${config.model}" can read. Set it to ${chatModel.contextWindow} or less.`);
+  }
+  const contextTokens = config.contextTokens ?? (chatModel.contextWindow > DEFAULT_CONTEXT_TOKENS ? DEFAULT_CONTEXT_TOKENS : undefined);
+  const dir = join(config.dataDir, "profiles", config.profile);
+  await mkdir(dir, { recursive: true, mode: 0o700 });
+  const registry = createRegistry();
+  // `web_fetch` asks `threads`, which opens below, what the conversation has seen.
+  let threads: Threads | undefined;
+  const egress = (id: number, callId: string) => threads!.egress(id, callId);
+  const { imladris: store } = config;
+  const imladris = store && new Imladris(store.url, store.token);
+  const chatting = [
+    research(config.canary, egress),
+    ...(imladris ? [remembering(imladris, store.libraryToken ? new Imladris(store.url, store.libraryToken) : undefined)] : []),
+    clock(),
+    compaction,
+    reminder(noteFor(imladris !== undefined)),
+    quarantine,
+  ];
+  for (const extension of chatting) registry.install(extension);
+  const model = { provider: "openrouter", modelId: config.model };
+  threads = await Threads.open({
+    models,
+    registry,
+    model,
+    storage: await openNodeSqliteStorage(join(dir, "finrod.sqlite")),
+    // pi-durable compacts at the model's window less `reserveTokens`, so this moves that point to FINROD_CONTEXT_TOKENS.
+    settings: {
+      extensions: chatting,
+      ...(contextTokens === undefined ? {} : { compaction: { modelOverrides: { [`openrouter/${config.model}`]: { reserveTokens: chatModel.contextWindow - contextTokens } } } }),
+    },
+    instructions: async () => withCanary(finrodPrompt.trim(), config.canary),
+  });
+  return { threads, imladris, readsImages: chatModel.input.includes("image"), dir };
 }
 
 /** Web tools whose results carry the pages an answer rests on. */

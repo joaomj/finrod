@@ -20,3 +20,6 @@ inspiration/*
 
 # Release archives built by scripts/package.sh
 /release/
+
+# Model evaluation builds and results; results hold real memory
+/.model-eval/
