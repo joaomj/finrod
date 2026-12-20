@@ -6,7 +6,8 @@ memory. This document holds only totals.
 
 ## Round 1: Muse Ember 1.1 against DeepSeek V4.1 Flash 1214
 
-Status: the run step is complete. The quality evaluation has not started, so this round has no decision yet.
+Status: complete. Muse Ember 1.1 wins this round. The quality evaluation ran after the run step, with two blind
+judges, control items, and a fresh settler subagent.
 
 ### Setup
 
@@ -75,9 +76,8 @@ the model sent, such as a SQL query that Imladris refused or an address that `we
 ### Known bias for the quality evaluation
 
 The main agent of the evaluation read the totals in this document before the evaluation started. It knows that DeepSeek
-V4.1 Flash 1214 had more failed `memory` calls. When it settles a disagreement between the judges, a failed `memory`
-call in an item can hint at the model. The report of the quality evaluation repeats this bias. A fresh subagent can
-settle the disagreements instead, to remove it.
+V4.1 Flash 1214 had more failed `memory` calls. A fresh subagent settled the disagreements instead, so this bias did
+not settle any item. The settler saw no totals and no model names.
 
 ### Changes to the method after the runs
 
@@ -90,3 +90,37 @@ settle the disagreements instead, to remove it.
 - `pass-cli run` did not resolve `pass://minipc/finrod-llm-key/api-key`, and `pass-cli item view --item-title` read a
   copy of the item that was in the trash. `run.sh` now looks up the active item by its title and reads each field by
   the item's ID.
+
+## Quality evaluation
+
+**Decision: Muse Ember 1.1 wins.** Its tool pass rate was 16.6 points higher than DeepSeek's, and its vibes win rate
+was 91.2%, both past the thresholds in [Model evaluation](MODEL-EVAL.md).
+
+| | Muse Ember 1.1 | DeepSeek V4.1 Flash 1214 |
+| --- | --- | --- |
+| Tool pass rate | 93.3% (56 of 60) | 76.7% (46 of 60) |
+| Tool cases that passed all 3 attempts | 18 of 20 | 12 of 20 |
+| Ungrounded answers, both judges say so | 3 | 14 |
+| Vibes wins, losses, and ties | 31 / 3 / 2 | 3 / 31 / 2 |
+| Real cost of the 96 runs | $0.1757 | $0.1432 |
+| Real cost for each run | $0.00183 | $0.00149 |
+
+Both judges passed every control: 8 of 8 vibes controls and 6 of 6 tool controls, in both orders. The judges agreed
+on the success of 115 of 120 tool items and on 31 of 36 vibes pairs before the settler. The longer answer won only 6
+of 34 decided vibes pairs, so length did not carry the result. Muse Ember 1.1 scored higher on all eight vibes
+criteria. Its answers were shorter on average (677 characters against 846) and slower: the median time to an answer
+was 7 seconds against 3 seconds.
+
+DeepSeek V4.1 Flash 1214 failed every attempt of the weather trip case because it never searched the web. It also
+answered more items with claims that neither judge found in the tool results.
+
+Two limits apply to these numbers:
+
+- The `library` cases failed a deterministic check for both models. The checker counts a link in an answer as unseen
+  when no web result held it, but the links came from saved posts that the `library` tool returned. Without the
+  `library` cases, the tool pass rates are 98.2% for Muse Ember 1.1 and 80.7% for DeepSeek V4.1 Flash 1214. The
+  decision does not change.
+- Five flagged memory claims were checked against Imladris with read-only searches. None was shown to be wrong, so
+  no result was flipped. The checker (`scripts/model-eval/query.sh`) used Imladris's `search_items` tool, because the
+  token no longer exposes a `sql` tool. Finrod's `memory` tool calls a `sql` tool, so check that Imladris still
+  serves it on the endpoint that Finrod uses.
