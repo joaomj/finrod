@@ -339,7 +339,7 @@ async function allGrades(judge: string, batches: Manifest["batches"]): Promise<M
   for (const batch of batches) {
     const result = await readBatch(judge, batch.name, batch.items);
     if (typeof result === "string") throw new Error(`Judge ${judge}, ${batch.name}: ${result}`);
-    for (const grade of result) grades.set("item" in grade ? grade.item : grade.pair, grade);
+    for (const grade of result) grades.set(String("item" in grade ? grade.item : grade.pair), grade);
   }
   return grades;
 }
