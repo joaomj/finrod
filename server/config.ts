@@ -75,7 +75,7 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
   }
   return {
     port,
-    model: env.FINROD_MODEL ?? "deepseek/deepseek-v4.1-flash-1017",
+    model: env.FINROD_MODEL ?? "meta/muse-ember-1.1",
     ...(contextTokens === undefined ? {} : { contextTokens }),
     gatewayToken,
     ...(canary ? { canary } : {}),

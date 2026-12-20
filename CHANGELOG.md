@@ -4,6 +4,16 @@ This file records user-facing changes.
 
 ## [Unreleased]
 
+### Changed
+
+- The default chat model is now `meta/muse-ember-1.1`. It won the first model evaluation round
+  (`docs/MODEL-EVAL-RESULTS.md`): a higher tool pass rate and a 91% vibes win rate against
+  `deepseek/deepseek-v4.1-flash-1214`, at about 20% more per run and a slower median answer.
+  An explicit `FINROD_MODEL` still wins.
+- An OpenRouter failure (no credit, a refused key, a rate limit, a server error, or no
+  connection) now reaches the user as a plain message that says what to do, instead of the
+  provider's raw error. The conversation carries on.
+
 ### Added
 
 - `FINROD_MODEL=deepseek/deepseek-v4.1-flash-1214` and `FINROD_MODEL=meta/muse-ember-1.1` work. pi-ai's model catalog lacks both, so Finrod adds them with OpenRouter's limits and prices.

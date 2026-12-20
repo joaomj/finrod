@@ -36,7 +36,7 @@ is wrong. The error names the setting and how to fix it.
 | `FINROD_IMLADRIS_URL` | No | None | Imladris's MCP endpoint, such as `http://<server>:8765/mcp`. With `FINROD_IMLADRIS_TOKEN`, Imladris is Finrod's memory: Finrod copies every message there and reads it back with `memory`; set both or neither. Without them, Finrod remembers only what its context holds. On the server, `finrod-data.service` reads them and the library token from the Proton Pass item `imladris-token-finrod`; leave them out of `finrod.env`. See [Architecture](ARCHITECTURE.md#memory) |
 | `FINROD_IMLADRIS_TOKEN` | With `FINROD_IMLADRIS_URL` | None | Finrod's Imladris token, with `read` and `write` access, the `trusted` read scope, and the writes it makes, created with `imladris token-add finrod --access read,write --reads trusted --writes finrod:me,finrod:finrod,finrod:other,chatgpt:me,chatgpt:other` |
 | `FINROD_IMLADRIS_LIBRARY_TOKEN` | No | None | A read-only Imladris token for the `library` tool, which reads every row, also text by strangers, created with `imladris token-add finrod-library --access read --reads all`. Without it, there is no `library`. On the server, the `library` field of `imladris-token-finrod` |
-| `FINROD_MODEL` | No | `deepseek/deepseek-v4.1-flash-1017` | OpenRouter model ID of the chat. It must be in pi-ai's OpenRouter catalog, or in `MISSING_MODELS` in `server/chat.ts`, which adds `google/gemini-helium`, `deepseek/deepseek-v4.1-flash-1214`, and `meta/muse-ember-1.1` |
+| `FINROD_MODEL` | No | `meta/muse-ember-1.1` | OpenRouter model ID of the chat. It must be in pi-ai's OpenRouter catalog, or in `MISSING_MODELS` in `server/chat.ts`, which adds `google/gemini-helium`, `deepseek/deepseek-v4.1-flash-1214`, and `meta/muse-ember-1.1` |
 | `FINROD_CONTEXT_TOKENS` | No | `150000`; for a model with a smaller window, pi-durable's own limit | Most tokens of conversation the chat model reads, at least 64,000 and at most the model's window. Older messages leave its context, and it finds them with `memory`; see [Architecture](ARCHITECTURE.md#context) |
 | `FINROD_PORT` | No | `8787` | Port on `127.0.0.1` |
 | `FINROD_DATA_DIR` | No | `.finrod` | Data directory; the service sets it |
@@ -453,6 +453,13 @@ rooms are stored encrypted. A restore of Matrix has not been tested.
 - **Model not found at startup:** set `FINROD_MODEL` to an OpenRouter model ID
   that pi-ai lists. A newer model needs an entry in `MISSING_MODELS` in
   `server/chat.ts` and a release.
+- **An answer reports an OpenRouter failure:** Finrod turns the provider's error
+  into a plain message and keeps the conversation. "Out of OpenRouter credit"
+  (402) means the OpenRouter account has no credit left: top it up, then send
+  the message again. A refused key (401/403) means the key Finrod sends is
+  wrong or revoked. A rate limit (429) and a server error (5xx) are
+  temporary: wait and send again. A message that could not reach OpenRouter
+  means the server has no connection. None of these stops Finrod.
 - **Update failed:** run `journalctl --user -u finrod-update.service`, or run
   `finrod-update` by hand to see its message.
 - **Research rate limit:** Exa's free tier limits searches; wait and ask again.

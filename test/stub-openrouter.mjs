@@ -91,6 +91,8 @@ globalThis.fetch = async (input, init) => {
   // As OpenRouter does for a key with a spend limit, a request that could cost more than the limit is refused up front.
   const output = request.max_completion_tokens ?? request.max_tokens;
   if (!(output <= 100_000)) return refuse(`the request asks for up to ${output} output tokens, more than a key with a spend limit allows`);
+  // A key with no credit left is refused with 402 before any token is generated.
+  if (asked === "fail402?") return new Response(JSON.stringify({ error: { code: 402, message: "Insufficient credits. Add more credits to your OpenRouter account." } }), { status: 402, headers: { "content-type": "application/json" } });
   const last = request.messages.at(-1);
   // The results of the latest round of tool calls, in call order.
   const results = request.messages.slice(request.messages.findLastIndex((message) => message.role !== "tool") + 1).map((message) => text(message.content));

@@ -95,12 +95,33 @@ test("after a model change, an existing conversation answers with the new model"
     assert.deepEqual(
       states.at(-1)!.messages.filter((m) => m.role === "assistant").map(({ text, error }) => ({ text, error })),
       [
-        { text: "Model deepseek/deepseek-v4.1-flash-1017", error: undefined },
+        { text: "Model meta/muse-ember-1.1", error: undefined },
         { text: "Model google/gemini-helium", error: undefined },
       ],
     );
   } finally {
     await second.kill();
+  }
+});
+
+test("an OpenRouter credit refusal becomes a clear error and the conversation carries on", async () => {
+  const { base, kill } = await startServer(await newDataDir(), { hang: false });
+  try {
+    const id = ((await (await call(`${base}/api/stream`)).json()) as { id: number }).id;
+    await post(base, `/api/conversations/${id}/messages`, { text: "fail402?", requestId: "request-0060" });
+    const refused = await follow(base, id, (state) => !state.live.busy && state.messages.length === 2);
+    const error = refused.at(-1)!.messages.at(-1)!;
+    assert.equal(error.role, "assistant");
+    assert.match(error.error ?? "", /^Out of OpenRouter credit/);
+    assert.match(error.error ?? "", /\(402\)$/);
+
+    await post(base, `/api/conversations/${id}/messages`, { text: "hello", requestId: "request-0061" });
+    const answeredStates = await follow(base, id, answered);
+    const last = answeredStates.at(-1)!.messages.at(-1)!;
+    assert.equal(last.text, "Stub answer to: hello");
+    assert.equal(last.error, undefined);
+  } finally {
+    await kill();
   }
 });
 

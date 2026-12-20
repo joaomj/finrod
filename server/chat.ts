@@ -548,7 +548,7 @@ class Transcript {
       const text = searching ? "" : assistantText(message);
       const error =
         message.stopReason === "error"
-          ? (message.errorMessage ?? "The model returned an error.")
+          ? modelErrorText(message.errorMessage ?? "The model returned an error.")
           : message.stopReason === "aborted"
             ? "Interrupted."
             : undefined;
@@ -568,6 +568,21 @@ class Transcript {
       });
     }
   }
+}
+
+/**
+ * A provider failure as the user reads it. pi-ai formats an HTTP failure as "<status>: <body>" (or "<prefix>
+ * (<status>): <body>"), so the status names the cause: no credit, a refused key, a rate limit, or a server error
+ * each needs a different action from the user, and none of them is fixed by sending the message again at once.
+ */
+function modelErrorText(raw: string): string {
+  const status = /(?:^(\d{3})\b|\((\d{3})\))/.exec(raw)?.slice(1).find(Boolean);
+  if (status === "402" || /insufficient credits/i.test(raw)) return "Out of OpenRouter credit, so I could not answer. Top up the OpenRouter credits, then send the message again. (402)";
+  if (status === "401" || status === "403") return `OpenRouter refused the API key, so I could not answer. Check the key that Finrod sends. (${status})`;
+  if (status === "429") return "OpenRouter is rate limiting requests, so I could not answer. Wait a moment, then send the message again. (429)";
+  if (status?.startsWith("5")) return `OpenRouter had a server error, so I could not answer. Send the message again in a bit. (${status})`;
+  if (/fetch failed|network|ECONN|ETIMEDOUT|ENOTFOUND|socket/i.test(raw)) return "Could not reach OpenRouter, so I could not answer. Check the connection, then send the message again.";
+  return raw;
 }
 
 export function liveOf(view: ConversationView): LiveStatus {
