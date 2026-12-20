@@ -28,6 +28,8 @@ const checks: { label: string; sql: string; params: unknown[] }[] = [
     sql: "SELECT at,author,substr(text,1,300) FROM latest WHERE lower(text) LIKE ? AND (lower(text) LIKE ? OR lower(text) LIKE ? OR lower(text) LIKE ?) LIMIT 20",
     params: [W("2013"), W("tribunal"), W("tjsp"), W("escrevente")] },
 ];
+const toolName = await findSqlTool();
+console.log(`Imladris tool: ${toolName}`);
 const lines: string[] = [];
 for (const check of checks) {
   const rows = await sql(check.sql, check.params);
@@ -43,7 +45,7 @@ async function sql(query: string, params: unknown[]): Promise<unknown[][]> {
   const response = await fetch(url!, {
     method: "POST",
     headers: { authorization: `Bearer ${token}`, "content-type": "application/json", accept: "application/json, text/event-stream" },
-    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "sql", arguments: { query, params } } }),
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: toolName, arguments: { query, params } } }),
     signal: AbortSignal.timeout(30_000),
   });
   if (!response.ok) throw new Error(`Imladris answered sql with HTTP ${response.status}.`);
@@ -51,4 +53,20 @@ async function sql(query: string, params: unknown[]): Promise<unknown[][]> {
   if (reply.error) throw new Error(`Imladris refused sql: ${reply.error.message ?? "JSON-RPC error"}`);
   if (reply.result?.isError) throw new Error(`Imladris refused sql: ${reply.result.content?.[0]?.text ?? ""}`);
   return (reply.result?.structuredContent as SqlResult).rows;
+}
+
+/** The name of Imladris's read-only SQL tool for this token, discovered with tools/list. */
+async function findSqlTool(): Promise<string> {
+  const response = await fetch(url!, {
+    method: "POST",
+    headers: { authorization: `Bearer ${token}`, "content-type": "application/json", accept: "application/json, text/event-stream" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }),
+    signal: AbortSignal.timeout(30_000),
+  });
+  if (!response.ok) throw new Error(`Imladris answered tools/list with HTTP ${response.status}.`);
+  const reply = (await response.json()) as { result?: { tools?: { name: string }[] } };
+  const names = (reply.result?.tools ?? []).map((tool) => tool.name);
+  const found = names.find((name) => /sql/i.test(name)) ?? names[0];
+  if (!found) throw new Error("Imladris lists no tools for this token.");
+  return found;
 }
