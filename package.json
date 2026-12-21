@@ -13,9 +13,9 @@
     "test": "npm run build && node --test --test-force-exit test/*.test.ts"
   },
   "dependencies": {
-    "@earendil-works/chord": "1.4.0",
-    "@earendil-works/pi-ai": "1.4.0",
-    "@earendil-works/pi-durable": "1.4.0",
+    "@earendil-works/chord": "1.10.0",
+    "@earendil-works/pi-ai": "1.10.0",
+    "@earendil-works/pi-durable": "1.10.0",
     "@earendil-works/pi-mcp": "1.10.0",
     "@silvia-odwyer/photon-node": "0.3.4",
     "markdown-it": "15.0.3",
