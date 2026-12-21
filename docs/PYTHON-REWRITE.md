@@ -3,8 +3,7 @@
 Status: **decided, not started.** Agreed after the pi 1.10 migration was scoped
 and the pi-* stack was judged overkill for a chatbot with tools. This document
 is the plan to return to; it supersedes the pi 1.10 migration for the Finrod
-core (the migration doc `PI-1.10-MIGRATION.md` is deleted by its own plan when
-that work lands — see Prerequisites).
+core.
 
 ## Why
 
@@ -13,79 +12,186 @@ that work lands — see Prerequisites).
   Imladris, answer in Element. Pi was built for coding agents — forks,
   subagents, child tasks, code mode, file-mutation queues — none of which
   Finrod uses. Its README even warns the pi-durable API is experimental and
-  changes without notice; the 1.4.0 → 1.10.0 breakage (Task 2) is that cost
-  coming due.
+  changes without notice; the 1.4.0 → 1.10.0 breakage is that cost coming due.
 - Simplicity = fewest components **and** fewest concepts to maintain. Every
   dependency must justify itself against the behavior list below. Rent
   protocols (Matrix, PDF, image resize); own the loop.
+- The rewrite also **deletes boundaries the port would otherwise carry over**:
+  the gateway/core HTTP seam, the per-note STT container, dynamic-discovery
+  machinery forced by pi-durable's registry, and log-replay reconstruction of
+  conversation state. Preserving a behavior never means preserving the
+  mechanism that implemented it under pi.
 
 ## Decisions
 
-1. **Language: Python, agent framework: Pydantic AI.** The maintainer is very
-   experienced in Python. Go was rejected for this rewrite: under the folded
+1. **Language: Python, agent framework: Pydantic AI — used thinly.** The
+   maintainer is very experienced in Python. Go was rejected: under the folded
    architecture there is no small Go slice — Go would mean the whole Finrod
    process written at learning speed, while Pydantic AI deletes the agent
-   loop (provider streaming, tool calls) that a Go no-framework version must
+   loop (provider streaming, tool calls) a Go no-framework version must
    hand-roll. A Go gateway-only slice would resurrect the process boundary
-   this plan removes. Go remains attractive for a future self-contained
-   project or small utility, not for this rewrite.
+   this plan removes. Use Pydantic AI for the agent loop, tools, history, and
+   streaming events only — not its logfire/evals/platform surface. Pin the
+   version.
 2. **Element (the app) is required. No custom UI** will be built or kept.
-   Therefore Synapse stays: it is the Matrix server Element talks to.
+   Therefore a Matrix server stays: it is what Element talks to.
 3. **Target: 2 runtime units** — one Synapse container + one Finrod process
-   (Matrix adapter embedded in the core process). Plus internal/platform
-   pieces that are not separate Finrod services: the gocryptfs unlock unit,
-   the Python STT script invoked as a subprocess, Tailscale, and Imladris
-   (kept external for now; folding it in is a later, separate decision).
-4. **Drop MAS + its Postgres.** Synapse runs its native password auth.
-   Element still password-logs in on non-MAS servers (confirmed for current
-   Element X), and the Matrix docs say small admin-provisioned servers do
-   not need MAS. Account creation stays administrator-only
-   (`enable_registration: false`), done via Synapse's admin mechanisms.
-   This needs a one-time surgery (see Migration step 4): MAS owns today's
-   passwords/sessions, there is no supported reverse migrator, so each
-   user's password is reset in Synapse and every device re-logs in. There
-   are only a handful of accounts (owner, any family users, the bot).
+   (Matrix adapter embedded in the core process). Plus platform pieces that
+   are not Finrod services: the gocryptfs unlock unit and Tailscale.
+   Everything else folds in or stays a genuinely separate product:
+   - **Voice transcription runs in-process.** faster-whisper joins Finrod's
+     own venv; the model loads once and transcription runs off the event
+     loop (thread). This deletes the per-note Podman container, the STT
+     venv/setup script, the JSON subprocess protocol, the staging directory,
+     and the unused `--from` partial-transcription path. Accepted cost: a
+     native whisper crash can take the process down (the one-process trade
+     already accepted), and the no-transcript-in-logs rule is now enforced
+     by code discipline alone instead of `--log-driver none`.
+   - **Imladris stays an external product, reached over MCP** (Decision 9).
+
+   One environment file is the config — no separate gateway env, no gateway
+   token, no port, because there is no internal HTTP API (Decision 8). One
+   deployed profile today, so the env *is* the profile: no profile registry
+   layer. A core object per known Matrix user (today: one) is enough if a
+   second user arrives.
+4. **Fresh Synapse instead of in-place MAS surgery.** Synapse runs native
+   password auth (registration off, admin-created accounts); MAS and its
+   Postgres are dropped by *not migrating the database*, not by removing MAS
+   from a live one. The plan already abandons the encrypted room, resets
+   every password, and forces re-login — and the core log, not Element
+   scrollback, is the source of truth. So the most delicate step of the
+   in-place plan (reverse-migrating a MAS-owned database) buys back almost
+   nothing it values: old-room media is encrypted blobs a plaintext bot
+   cannot use, files are not retained by design, and server-side account
+   data (push rules, preferences) is regenerable. Accepted loss, stated
+   plainly: old rooms' history/media in Element, and every device re-logs
+   in once. The old `/data` is snapshotted before the window, so the fresh
+   start is reversible.
 5. **Protection layer: plaintext rooms + encrypted volume** (chosen over
    keeping E2EE, because the Python Matrix stack cannot do cross-signing —
-   see Risks). Synapse's whole `/data` (config, signing key, SQLite
-   database, media store) moves under Finrod's existing gocryptfs volume,
-   which is unlocked from Proton Pass at boot by `finrod-data.service`.
+   see Risks). The fresh Synapse `/data` (config, signing key, SQLite
+   database, media store) lives on Finrod's gocryptfs volume from the start —
+   no later move step — unlocked from Proton Pass at boot by
+   `finrod-data.service`, which Synapse requires/after. The bot needs no
+   separate state directory beyond its sync store inside the same volume.
    Accepted risk: room content is plaintext to anything running on the
-   unlocked host or holding a Synapse account. Mitigations already in
-   place: registration closed, Synapse bound to loopback, published only
-   via Tailscale Serve, federation off, strong account passwords.
-   Consequences to handle explicitly:
-   - A **new unencrypted DM room** (encryption state is immutable per
-     room). Core-side conversation continuity is unaffected; the core log
-     is the source of truth, not Element scrollback.
-   - The README's privacy promises must be updated ("messages are
-     end-to-end encrypted" goes away; "encrypted on the server's disk"
-     becomes literally true for both stores).
-   - The gateway/bot state directory, currently
-     `~/.local/share/finrod/gateway` (permissions-only, outside the
-     encrypted volume), moves under the encrypted data dir.
+   unlocked host or holding a Synapse account. Mitigations already in place:
+   registration closed, Synapse bound to loopback, published only via
+   Tailscale Serve, federation off, strong account passwords.
+   Consequences: a **new unencrypted DM room** (encryption state is immutable
+   per room); the README's privacy promises updated ("messages are
+   end-to-end encrypted" goes away; "encrypted on the server's disk" becomes
+   literally true for both stores); core-side continuity is unaffected.
 6. **Drop all `@earendil-works/*` dependencies** (`chord` was one constant;
    `pi-durable` and `pi-ai` are replaced by the Python core; `pi-mcp` is
-   replaced by Pydantic AI's MCP client). Do **not** migrate them to 1.10
-   first — that would be work thrown away. (Task 2 of
-   `PI-1.10-MIGRATION.md` is cancelled by this plan; its Tasks 1/3/4 are
-   independent and already done in PR #15.)
-7. **Keep commodities:** Synapse (Matrix is a protocol standard), the STT
-   script initially, and small single-purpose libraries for PDF text,
-   image resize, and Markdown rendering — equivalents, never hand-rolled.
+   replaced by Pydantic AI's MCP support). Do **not** migrate them to 1.10
+   first — that would be work thrown away.
+7. **Keep commodities, never hand-rolled:** Synapse (Matrix is a protocol
+   standard), Pillow for image resize, and a Markdown renderer
+   (e.g. mistune for the HTML Element renders; behavior, not
+   markdown-it byte-equivalence, is the criterion). No PDF library:
+   PDFs are native pass-through only (Decision 11).
+8. **No internal HTTP API.** The folded process calls the core directly.
+   The two current HTTP consumers become CLI subcommands in the same
+   package, used by the existing shell/systemd scripts:
+   - `finrod notice "..."` — the backup-failure notice (replaces
+     `POST /api/notices` + token + retry loop).
+   - `finrod health` — the update script's rollback probe (replaces polling
+     `/api/stream` with the gateway token).
+   Tests drive the core and a fake Matrix adapter directly; no SSE, no
+   base64-over-HTTP for voice/files, no `FINROD_GATEWAY_TOKEN`,
+   `FINROD_PORT`, or ack-cursor file. Delivery idempotence comes from the
+   protocol: dedupe inbound by Matrix `event_id` (unique column) and send
+   answers with a deterministic transaction id per part so a resend after a
+   crash is deduped by Synapse (verify nio exposes txn ids in the spike;
+   fallback is a `delivered` column). Missed-while-down comes from nio's
+   persisted sync token — not a port of `rooms.json` seen-timestamps plus a
+   startup scrollback loop.
+9. **Imladris is a separate product; Finrod stays a generic MCP client.**
+   No coupling beyond the MCP contract: Finrod discovers whatever read
+   tools the configured store advertises (by its `readOnlyHint`
+   annotation), finds the batch-append tool by its advertised
+   idempotence/shape, and knows neither Imladris's tool names nor its
+   storage — exactly as today, so the store can rename tools or Finrod can
+   point at another MCP store. The trusted-vs-library distinction remains
+   two tokens scoped by the server, exposed under `memory_`/`library_`
+   prefixes Finrod owns. What simplifies is only the lifecycle pi-durable
+   forced (a live registry with per-minute rediscovery and signature
+   diffing): build/refresh the toolset per run, retry on the next run if
+   the server was down, keep a persistent client instead of a fresh
+   connection per call. Same stance for Exa: Finrod's own `web_search` /
+   `web_fetch` tools wrap Exa's MCP server (egress checks stay in
+   Finrod); no switch to a vendor REST API and its key.
+10. **Store: one messages table, derived state written at commit.**
+    Columns: preserved entry `id`, role, timestamps, text, voice seconds,
+    file name, and the flags today's `Transcript` reconstructs by replaying
+    the log — `tainted`, `unseen`, `sources` — stamped when the exchange
+    commits, plus `event_id` (inbound dedupe), `delivered`, and
+    `mirrored` (the Imladris outbox watermark, replacing the separate
+    mirror-state file; appends stay idempotent server-side). Tool calls and
+    results exist only in the live run's history; quarantine (replace
+    untrusted results from earlier exchanges with a placeholder) and egress
+    (seen-address set + fetch budget) live in run-scoped state passed via
+    agent deps, not in a `callId` lookup against a replayed transcript.
+    Token counting for compaction uses provider-reported usage from the
+    last turn: when over the cap (150k default), the boundary advances to
+    the latest user message behind a pointer — a hard rule, no background
+    pre-compaction, no "keep newest 20k" tuning, no tokenizer dependency.
+11. **PDFs: native pass-through only.** Send the file as
+    `BinaryContent(application/pdf)` to a model with native PDF input,
+    with OpenRouter's `native` file-parser engine pinned. That is the
+    whole design — deliberately no other paths:
+    - No OpenRouter server-side parsing and no OCR engines (Mistral,
+      Cloudflare, …): no per-page OCR billing on every turn the PDF stays
+      in context, and no new subprocessors receiving the document. The
+      PDF goes only to the zero-retention model provider, as extracted
+      text does today.
+    - No local text-extraction fallback for non-native models. A model
+      without native PDF input refuses PDFs **at admission**, exactly as
+      a model without image input refuses images today
+      (`readsImages` gate → unreadable-file reply in the room). PDF
+      support is therefore a model choice, stated at config time.
+    - Capability is enforced, not assumed: Pydantic AI defaults
+      `supports_document_input=True` on OpenRouter *because* OpenRouter
+      will parse server-side — that default must be overridden per model,
+      and the `native` engine pin makes OpenRouter reject non-native
+      models rather than silently parse. The spike verifies both.
+    - Scanned PDFs become readable on native models (a roadmap item
+      anyway); today's “has no text” refusal goes away for them.
+    - Remaining limits are the existing ones, minus the old 100k-char
+      extraction cap: byte-size admission limit, and the 150k context cap
+      (provider usage after the first turn drives compaction). A corrupt
+      PDF is rejected by the provider on its first turn; that failure
+      surfaces as the unreadable-file reply and the blob is not committed
+      to history, so it cannot poison later turns. The PDF blob is stored
+      only until it leaves context at the compaction boundary.
+12. **Not ported:** the ChatGPT-import mirroring module (verify the mirror
+    watermark is complete during migration; the import stays a standalone
+    script and its SQLite an archive Finrod no longer reads), the canary
+    feature (not in the behaviors list; re-add later if wanted), the
+    `finrod.notice`/`finrod.recap` entry kinds (exported as plain assistant
+    rows), and the pi-era compaction tunings.
+13. **Deployment shrinks with no Node build.** Release = source tarball;
+    `finrod-update` creates/updates the venv only when dependencies change,
+    flips `current`, restarts, and probes with `finrod health`. The
+    esbuild bundle, `npm ci` in the tarball, and the manual Node install go
+    away. Backup coverage is unchanged in kind — the encrypted folder now
+    also holds Synapse `/data`.
 
 ## Behaviors to preserve (the spec)
 
 From `README.md` "What it does" — these are the acceptance criteria, with
-the two deliberate changes from Decisions 4–5 noted:
+the deliberate changes from Decisions 4–5 noted:
 
 - Answers text messages and voice notes in a direct Element chat; voice
   transcribed on-server. Typing indicator while answering; Markdown answers.
-- Reads images, PDFs, and text files sent with a caption. Files are not
-  retained; only the caption is kept (and the model's reading of the file).
+- Reads images, PDFs, and text files sent with a caption (PDFs only on
+  models with native PDF input; other models refuse them at admission).
+  Files are not retained beyond the exchange's context; only the caption
+  is kept (and the model's reading of the file).
 - Web research tools; memory search over Imladris with the
   trusted-vs-library distinction intact (untrusted text never becomes
-  Finrod's own voice); ChatGPT import searchable.
+  Finrod's own voice); ChatGPT import searchable *in Imladris* (Decision 12).
 - Context capped at 150k tokens (or the configured limit): older messages
   leave the model's context behind a pointer, remain in the full log, and
   are findable via `memory`. Compaction is a pointer, not a summary.
@@ -96,7 +202,9 @@ the two deliberate changes from Decisions 4–5 noted:
   in delivered Markdown. Messages never reach logs.
 - **Changed:** rooms are no longer end-to-end encrypted; Synapse's
   database/media are plaintext at rest only inside the encrypted volume.
-  **Changed:** all accounts/devices re-login once (MAS removal).
+  **Changed:** fresh Synapse database — all accounts/devices re-login once,
+  old room history/media in Element is not carried over (snapshotted, not
+  migrated).
 
 ## Target architecture
 
@@ -109,106 +217,125 @@ Element (phone/desktop)
 │ auth, no MAS/PG, /data on   │◄──────►│  ├ matrix adapter (nio)      │
 │ gocryptfs volume)           │ client │  ├ agent core (Pydantic AI)  │
 └─────────────────────────────┘        │  ├ tools: memory, research,  │
-                                       │  │   clock, library (MCP)    │
-        finrod-data.service unlocks    │  ├ own SQLite log + audits   │
-        gocryptfs before both start    │  └ voice via STT subprocess  │
+                                       │  │   clock (MCP servers are  │
+        finrod-data.service unlocks    │  │   external products)      │
+        gocryptfs before both start    │  ├ own SQLite log + audits   │
+                                       │  └ voice in-process          │
                                        └──────────────┬───────────────┘
                                                       │ MCP (HTTP)
                                               Imladris (external)
 ```
 
-Module sketch for the Python process: `config`, `matrix/` (adapter,
-Markdown rendering/splitting, media), `core/` (agent loop, per-profile
-cores in one process), `store/` (SQLite entries, compaction boundary,
-delivery cursor), `tools/` (memory, research, clock), `trust/`
-(canary/quarantine, egress rules), `voice/`, `files/`, `imladris/`
-(client + mirroring), `chatgpt/` (import reading). One process holds a
-core per user profile, selected by room owner as the gateway does today.
-A loopback-only HTTP API may remain inside the process for the
-backup-notice script and tests; it is no longer a process boundary, and
-the gateway token goes away with the seam.
+One core object per known Matrix user, routed by the bot exactly as the
+gateway does today; per-user data stays in that user's profile directory
+under the data dir. The backup-failure notice and update health probe are
+CLI subcommands, not an API.
 
-## Migration order (agreed)
+## Migration order
 
-0. **Prerequisites:** PR #15 (type fix + CI + Dependabot split) merged;
-   master green. Full snapshots of `~/matrix` and Finrod's encrypted data.
-1. **Spikes (time-boxed, throwaway):**
-   - Synapse without MAS: Element (the versions in use) password-logs in,
-     admin-created users, registration off, typing/media/push work.
-   - Podman bind-mounting a data dir onto the gocryptfs mount: survives a
-     reboot cycle; SQLite reads/writes and locking behave; unlock failure
-     leaves services down with a clear unit failure (accepted coupling).
-   - nio plaintext bot: unencrypted DM, send/receive, media download and
-     upload, timeline pagination for missed-while-down catch-up.
-   - Pydantic AI against OpenRouter: streaming, tool calling, MCP tools
-     from Imladris/Exa, partial-text events for the typing indicator.
-2. **Build the single Python process** behind the existing test suite.
-   Keep the TypeScript gateway test's clients (real Synapse, encrypted
-   *test users* are the harness's concern, not the gateway's) as the
-   reference Element; the behaviors above are the acceptance gate.
-   Port Markdown splitting/unseen-link logic and the retry/queue/⏳-mark
-   delivery logic as behavior, not line-by-line.
-3. **Data migration:** export the full transcript from the pi-durable
-   SQLite log into the new entries table, preserving entry order and IDs
-   (Imladris items reference message numbers — IDs must not change),
-   requestId dedupe state as far as needed, and the gateway ack cursor.
-4. **Synapse surgery (maintenance window):** stop matrix units; remove
-   the `matrix_authentication_service` block; enable native password auth
-   with registration off; reset passwords for all accounts including the
-   bot; start Synapse alone; verify logins. Remove MAS/Postgres units and
-   the MAS Tailscale Serve paths; rewrite `deploy/matrix-install.sh`
-   accordingly (Synapse-native account creation, no `mas-cli`).
-5. **Move Synapse `/data`** under the gocryptfs volume; make
-   `matrix-synapse` require/after `finrod-data.service`; move bot state
-   under the same volume. Reboot test end-to-end.
-6. **Cutover:** create the new unencrypted DM room; point the bot at it;
-   verify each README behavior (text, voice, image, PDF, unreadable-file
-   replies, missed-while-down, restart-mid-answer, stranger invite
-   ignored). Old encrypted room is left unread in Element; the core log
-   is continuity.
-7. **Decommission & document:** remove old TS gateway/core units and
-   containers; update `README.md` (privacy section), `docs/ARCHITECTURE.md`,
+0. **Snapshots & verification:** full snapshots of `~/matrix` and Finrod's
+   encrypted data; confirm the Imladris mirror watermark covers the full
+   transcript and the ChatGPT import (Decision 12 depends on it).
+1. **Two spikes (time-boxed):**
+   - *Deployment:* fresh Synapse with native auth on a Podman bind mount of
+     the gocryptfs volume — Element (versions in use) password-logs in,
+     admin-created users, registration off, typing/media/push work;
+     survives a reboot cycle with SQLite locking correct; unlock failure
+     leaves both units down with a clear failure (accepted coupling).
+     *If native password login fails on an Element version in use, MAS
+     stays and only the process fold + plaintext decisions proceed.*
+   - *Vertical slice (becomes the new process skeleton):* nio plaintext DM
+     (send/receive, media, persisted sync token for catch-up,
+     deterministic send txn id) → Pydantic AI against OpenRouter (streaming /
+     typing, tool calling, generic MCP discovery against Imladris and Exa)
+     → reply in Element. Includes the PDF spike: verify the `native`
+     engine pin and per-model `supports_document_input` override (Decision
+     11), the admission refusal on a non-native model, and multi-turn
+     token cost of a resent PDF.
+2. **Build the single Python process** to the behaviors above, behind
+   ported behavior tests: `server.test.ts` scenarios become direct core
+   calls with a fake model; gateway behaviors (invite gating, delivery,
+   Markdown splitting/unseen links, ⏳ retry marking) port as behavior
+   against a fake Matrix adapter. One real-Synapse smoke test replaces the
+   encrypted-test-user harness.
+3. **Data migration:** export messages from the pi-durable SQLite log into
+   the new table — messages only, entry IDs and order preserved (Imladris
+   items reference message numbers), notices/recaps as assistant rows,
+   derived flags (`tainted`/`unseen`/`sources`) carried over. No requestId
+   registry, cursor file, or mirror-state file: `event_id`, `delivered`,
+   and `mirrored` columns take their place.
+4. **One maintenance window:** stop the old Finrod units; remove MAS/
+   Postgres units and the MAS Tailscale Serve paths; start the fresh
+   Synapse (native auth, registration off, `/data` on the volume) with
+   recreated accounts; rewrite `deploy/matrix-install.sh` accordingly
+   (generate config, Synapse-native account creation, no `mas-cli`);
+   create the new unencrypted DM room; start the Python bot; verify each
+   behavior (text, voice, image, PDF, unreadable-file replies,
+   missed-while-down, restart-mid-answer, stranger invite ignored).
+   Rollback during the window: restore the snapshot and the old units.
+5. **Decommission & document:** remove old TS gateway/core units,
+   containers, STT container setup, and release-build machinery; update
+   `README.md` (privacy section), `docs/ARCHITECTURE.md`,
    `docs/OPERATIONS.md`, and the systemd units to the 2-unit shape.
 
 ## Risks and open points
 
-- **nio is the weak link.** Response-objects-instead-of-exceptions API,
-  and its E2EE stack just switched libolm→vodozemac with the merging PR
-  warning "don't test with real accounts yet." The plaintext decision
-  sidesteps E2EE entirely, but verify media/timeline behavior in the
-  spike; mautrix-python is the fallback if nio disappoints.
-- **Markdown equivalence.** The unseen-link neutralization and
-  size-splitting were tuned against markdown-it + Element's renderer.
-  A Python renderer (e.g. mistune) will differ in details; behavior
-  (safe links, readable parts, intact code fences) is the criterion,
-  covered by tests.
-- **Pydantic AI churn.** Pin the version; keep usage thin (agent, tools,
-  MCP toolsets, streaming events) so future upgrades stay boring. We are
-  trading pi's experimental churn for a mature project's — still a trade
-  to watch, per-PR in CI.
-- **Token counting for compaction.** Today pi-durable does the accounting
-  (with a `reserveTokens` override hack in `server/chat.ts`). The Python
-  core must count/estimate context tokens well enough to trigger at
-  150k; provider-reported usage per turn is the available signal.
-- **Multi-profile in one process.** The current design runs one core
-  process per profile. The folded design holds all profiles in-process;
-  acceptable for a personal server, but keep per-profile data dirs and
-  config strictly separate.
+- **nio is the weak link.** Response-objects-instead-of-exceptions API, and
+  its E2EE stack just switched libolm→vodozemac with the merging PR warning
+  "don't test with real accounts yet." Plaintext sidesteps E2EE; the slice
+  spike must verify media/timeline, **sync-token persistence**, and
+  **deterministic transaction ids**. mautrix-python is the fallback.
+- **Fresh-database loss (accepted, Decision 4).** Anything only in
+  Synapse's old database — other rooms, account data, media — does not
+  carry over. The snapshot is the mitigation; do not let the window start
+  without one.
+- **PDFs: native only (Decision 11).** The failure modes of the rejected
+  designs — repeated OCR billing, extra subprocessors — are excluded by
+  construction. What remains: proving the native-engine pin and the
+  capability override actually stop server-side parsing, and accepting
+  that a PDF's tokens are charged every turn until it compacts out.
+- **Markdown equivalence.** Unseen-link neutralization and size-splitting
+  were tuned against markdown-it + Element's renderer. A Python renderer
+  will differ in details; behavior (safe links, readable parts, intact
+  code fences) is the criterion, covered by tests.
+- **Pydantic AI churn.** Pin the version; keep usage thin so upgrades stay
+  boring. We are trading pi's experimental churn for a mature project's —
+  still a trade to watch, per-PR in CI.
+- **In-process STT.** The Whisper model now shares the process's memory
+  (measure RSS on the server) and CPU; run transcription in a thread so a
+  long note cannot stall sync. Original speech files are decoded from
+  memory and never written except transiently by the decoder.
+- **Generic MCP lifecycle (Decision 9).** Per-run toolset building must
+  reproduce today's guarantees: a store down at start gains tools without
+  a restart (next run suffices), renamed tools replace the old offer, and
+  a failed call surfaces as unavailable-tool output to the model, not a
+  dead turn. The slice spike verifies this against Imladris and Exa.
 - **Failure isolation is given up.** A Matrix sync storm can stall the
   agent and vice versa; a core update drops the Matrix connection. This
   is the accepted cost of one process.
-- **If the native-auth spike fails** (an Element version refuses legacy
-  login), MAS stays and only the process fold + plaintext/encryption
-  decisions proceed; revisit MAS removal later. The plan degrades
-  gracefully — nothing else depends on it.
 
 ## Rejected alternatives (recorded so they stay rejected)
 
-- Migrate pi-* to 1.10 and keep the runtime (Task 2 as written).
+- Migrate pi-* to 1.10 and keep the runtime.
 - Go for Finrod (whole-app or gateway-only) — see Decision 1.
-- Keep E2EE in Python (nio has no cross-signing; spec v1.18 clients
-  should not share room keys with non-cross-signed devices).
-- Keep E2EE + encrypted volume both (paying for two protection layers).
+- Keep E2EE in Python (nio has no cross-signing; spec v1.18 clients should
+  not share room keys with non-cross-signed devices), and keep E2EE plus
+  the encrypted volume both (paying for two protection layers).
+- In-place MAS→native-auth surgery on the live Synapse database —
+  preserves state the plan elsewhere declares non-authoritative, through
+  the riskiest operation in the migration (Decision 4).
+- Pinning Imladris tool names/schemas in Finrod — couples two separate
+  products; the generic MCP discovery contract stays (Decision 9).
+- Keeping an internal HTTP API/sync-token-free catch-up/ack cursor after
+  the fold — seam leftovers with in-process and protocol-level
+  replacements (Decision 8).
+- STT as a subprocess/container in a Python process — the container
+  existed because Node needed a Python environment; the rewrite is one
+  (Decision 3).
+- PDFs via OpenRouter server-side parsing/OCR, or local text extraction
+  as a fallback for non-native models — repeated per-turn OCR billing and
+  extra subprocessors, or a second code path to own. Native pass-through
+  or refusal at admission (Decision 11).
 - Drop Matrix/Element for a custom web UI (Element is required).
 - Hosted Matrix (matrix.org) to delete the Synapse container — trades a
   container for the server holding your chats; against the privacy model.
@@ -218,12 +345,15 @@ the gateway token goes away with the seam.
 
 ## Done criteria
 
-- [ ] Spikes passed (native auth, gocryptfs+Podman, nio plaintext, Pydantic AI)
+- [ ] Spikes passed (fresh Synapse on gocryptfs; nio slice incl. sync
+      token/txn ids; PDF native-only gate verified)
 - [ ] One Finrod process replaces gateway + core(s); tests green incl.
-      real-Synapse gateway test against the new process
-- [ ] Transcript migrated with entry IDs preserved
-- [ ] MAS + Postgres decommissioned; Synapse native auth only
-- [ ] Synapse `/data` and bot state inside the gocryptfs volume; reboot
-      and unlock-failure behavior verified
-- [ ] New unencrypted DM room in service; full behavior checklist verified
-- [ ] README/ARCHITECTURE/OPERATIONS updated; old units removed
+      real-Synapse smoke test against the new process
+- [ ] Transcript migrated with entry IDs preserved; Imladris mirror
+      verified complete (incl. ChatGPT import)
+- [ ] Fresh Synapse on native auth only; MAS + Postgres decommissioned;
+      new unencrypted DM room in service
+- [ ] Reboot and unlock-failure behavior verified end-to-end
+- [ ] Full behavior checklist verified at cutover
+- [ ] README/ARCHITECTURE/OPERATIONS updated; old units, STT container,
+      and Node release machinery removed
