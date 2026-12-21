@@ -179,7 +179,8 @@ async function attachment(bytes: Buffer) {
   const key = await crypto.subtle.generateKey({ name: "AES-CTR", length: 256 }, true, ["encrypt", "decrypt"]);
   const iv = new Uint8Array(16);
   crypto.getRandomValues(iv.subarray(0, 8));
-  const encrypted = Buffer.from(await crypto.subtle.encrypt({ name: "AES-CTR", counter: iv, length: 64 }, key, bytes));
+  // Copy into a plain Uint8Array: WebCrypto wants an ArrayBuffer-backed view, and a Buffer may be a pooled view with an offset.
+  const encrypted = Buffer.from(await crypto.subtle.encrypt({ name: "AES-CTR", counter: iv, length: 64 }, key, new Uint8Array(bytes)));
   const { content_uri } = await alice.client.uploadContent(encrypted, { type: "application/octet-stream" });
   return {
     url: content_uri,
