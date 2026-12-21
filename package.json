@@ -21,7 +21,7 @@
     "markdown-it": "15.1.0",
     "matrix-js-sdk": "45.4.0",
     "node-indexeddb": "6.0.3",
-    "unpdf": "2.2.3"
+    "unpdf": "3.1.0"
   },
   "devDependencies": {
     "@types/markdown-it": "14.2.0",
