@@ -601,6 +601,53 @@ non-empty id set are **identical** (226 = 226, no diffs either way).
 The real migration runs fresh at cutover so messages sent in the
 meantime are included.
 
+### Step 4 — cutover window (2026-12-24, executed; reboot gate pending)
+
+Executed with the operator present. Fresh backup taken first;
+old TS Finrod/gateway and Synapse/MAS/Postgres stopped and disabled
+(not deleted — rollback intact). Production Tuwunel (2.1.1) started
+on loopback :8008 behind the existing Tailscale Serve :8448, so the
+Element URL and MXIDs (@marcos/@finrod:bilbobaggins.app) are
+unchanged. Both accounts created via shared-secret registration
+with passwords piped from Proton Pass (vault `minipc`, items
+`finrod-matrix-bot` / `finrod-matrix-marcos` — created by the
+operator; the agent token's three existing items were verified
+present first: `finrod-llm-key/api-key`, `imladris-token-finrod`
+password/library/URL, `finrod-joao-encryption-key/secret key`).
+Real migration re-run: 226 messages → transcript.sqlite. Python bot
+started under `finrod-py.service` (unlock env via `%t` runtime dir).
+
+Findings during the window:
+
+- **Leftover MAS routes in Tailscale Serve** (`/login`, `/logout`,
+  `/refresh` → dead MAS :8090) made Element login fail with 502s
+  while direct loopback worked. Removed with
+  `tailscale serve --bg --https 8448 --set-path <path> off`;
+  login then returned 200. Check `tailscale serve status --json`
+  for path handlers whenever decommissioning.
+- **No bot pusher.** Tuwunel's SSRF denylist refuses loopback
+  pusher URLs, and none is needed: Element X registers its own
+  per-device pusher. Push verified on iPhone (notification arrived
+  with the app closed; body shown is the device's iOS preview
+  setting, fetched by the app after wake — server-side pusher
+  format recheck pending a login-throttle cooldown).
+- **Login throttling.** Repeated password logins from scripts hit
+  Tuwunel `403 M_FORBIDDEN` for >4 minutes. Log in once and persist
+  the session (the client does); don't script repeated logins.
+- Element 1.12 removed menu sign-out: Settings → Account →
+  "Remove this device" (Devices → Current session ⋯ also works).
+  Device verification between two new sessions timed out and was
+  skipped (iOS identity reset) — harmless for plaintext rooms.
+- systemd unit specifier trap: `%u` is the username; runtime dir
+  env files need `%t`.
+
+Verified: API text roundtrip, Vivobook + iPhone Element logins,
+push delivery, bot answers in the new DM. **Pending: host reboot
+gate** (operator-run `sudo reboot`; then confirm finrod-data
+unlock → Tuwunel DB on the encrypted volume → bot, unaided).
+Merge to main + release tag after that gate (Step 5 decommissions
+the old units' files and the release machinery).
+
 ## Risks and open points
 
 - **Hand-rolled Matrix client.** The ~8-call plaintext surface is ours
