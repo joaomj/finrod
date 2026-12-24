@@ -8,11 +8,9 @@ transcript store.
 """
 import asyncio
 import hashlib
-import http.server
 import json
 import os
 import pathlib
-import threading
 import urllib.parse
 
 import httpx
@@ -177,23 +175,6 @@ class MatrixClient:
         assert isinstance(data, bytes)
         return data
 
-    # -- pusher ---------------------------------------------------------------
-    async def set_pusher(self, token: str, *, app_id: str, pushkey: str, url: str, device_id: str) -> None:
-        """An event_id_only pusher: Tuwunel learns only counts and event ids,
-        never message bodies or senders (plaintext rooms)."""
-        await self._request("POST", "/_matrix/client/v3/pushers/set", token=token, json_body={
-            "kind": "http",
-            "app_id": app_id,
-            "app_display_name": "Finrod",
-            "device_display_name": "Finrod",
-            "pushkey": pushkey,
-            "lang": "en",
-            "data": {"format": "event_id_only", "url": url},
-            "profile_tag": device_id,
-            "append": False,
-        })
-
-
 def _mxc_parts(mxc_uri: str) -> tuple[str, str]:
     rest = mxc_uri.removeprefix("mxc://")
     server, _, media_id = rest.partition("/")
@@ -202,39 +183,3 @@ def _mxc_parts(mxc_uri: str) -> tuple[str, str]:
 
 def deterministic_txn(*parts: str) -> str:
     return "finrod-" + hashlib.sha256("\x00".join(parts).encode()).hexdigest()[:40]
-
-
-class PushListener:
-    """A loopback-only HTTP sink for pusher calls: accepts and discards.
-
-    The payload carries only event ids and counts; nothing is stored."""
-
-    def __init__(self, host: str, port: int):
-        self._server = http.server.ThreadingHTTPServer((host, port), self._handler())
-        self._thread = threading.Thread(target=self._server.serve_forever, daemon=True)
-
-    @staticmethod
-    def _handler():
-        class Handler(http.server.BaseHTTPRequestHandler):
-            def do_POST(self):
-                length = int(self.headers.get("Content-Length") or 0)
-                if length:
-                    self.rfile.read(length)
-                body = b'{"rejected":[]}'
-                self.send_response(200)
-                self.send_header("Content-Type", "application/json")
-                self.send_header("Content-Length", str(len(body)))
-                self.end_headers()
-                self.wfile.write(body)
-
-            def log_message(self, *args):
-                pass
-
-        return Handler
-
-    def start(self) -> None:
-        self._thread.start()
-
-    def stop(self) -> None:
-        self._server.shutdown()
-        self._server.server_close()

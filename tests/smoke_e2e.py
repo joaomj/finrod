@@ -3,7 +3,7 @@
 Runs the real stack — Tuwunel spike + real model — through: invite and
 join, a message sent before the join (history read-back), a text
 roundtrip, an image roundtrip, delivery resume after an adapter
-restart, and the event_id_only pusher. Prints PASS lines only.
+and restart. Prints PASS lines only.
 
 Env: OPENROUTER_API_KEY, FINROD_MODEL (optional),
 FINROD_SMOKE_URL, FINROD_SMOKE_BOT_USER, FINROD_SMOKE_BOT_PASSWORD_FILE,
@@ -72,7 +72,6 @@ async def main() -> None:
     bot_pw = config.matrix_password_file.read_text().strip()
     session = await adapter.client.login(bot, bot_pw)
     adapter._token = session["access_token"]
-    adapter._setup_pusher(session)
 
     human_client = MatrixClient(URL, data_dir / "human-state.json")
     hsession = await human_client.login(human, pathlib.Path(os.environ["FINROD_SMOKE_HUMAN_PASSWORD_FILE"]).read_text().strip())
@@ -111,12 +110,6 @@ async def main() -> None:
     await adapter2._deliver_known_rooms()
     pending = core.store.pending_deliveries()
     check("restart resumes with nothing pending", pending == [] and sent_before >= 1)
-
-    # Pusher registered with event_id_only format.
-    pushers = await adapter.client._request("GET", "/_matrix/client/v3/pushers", token=adapter._token)
-    mine = [p for p in pushers.get("pushers", []) if p.get("app_id") == "finrod"]
-    fmt = (mine[0].get("data") or {}).get("format") if mine else None
-    check("event_id_only pusher registered", fmt == "event_id_only", f"format={fmt}")
 
     msgs = core.store.messages()
     check("transcript committed in order", [m.role for m in msgs][:2] == ["user", "assistant"] and len(msgs) >= 4,

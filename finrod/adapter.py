@@ -16,7 +16,7 @@ from pathlib import Path
 from finrod.core import Core
 from finrod.delivery import code_unseen, render_html, split_parts, transform_dashes
 from finrod.files import FileRefused
-from finrod.matrix_client import MatrixClient, MatrixError, PushListener, deterministic_txn
+from finrod.matrix_client import MatrixClient, MatrixError, deterministic_txn
 from finrod.store import Message
 from finrod.voice import VoiceRefused
 
@@ -56,7 +56,6 @@ class Adapter:
         self.client = MatrixClient(config.matrix_homeserver, config.data_dir / "matrix-state.json")
         self.bot_id = config.matrix_user
         self._token: str | None = None
-        self._push: PushListener | None = None
         self._stopped = asyncio.Event()
         self.members: dict[str, set[str]] = {}
 
@@ -67,7 +66,9 @@ class Adapter:
         password = self.config.matrix_password_file.read_text(encoding="utf-8").strip()
         session = await self.client.login(self.bot_id, password)
         self._token = session["access_token"]
-        self._setup_pusher(session)
+        # No bot pusher: Element registers its own per-device pusher
+        # (event_id_only) to the push gateway; a loopback pusher URL
+        # is also refused by Tuwunel's SSRF denylist.
         await self._deliver_known_rooms()
         backoff = 1.0
         while not self._stopped.is_set():
@@ -90,8 +91,6 @@ class Adapter:
                 logger.warning("step=sync failed (%s)", type(exc).__name__)
                 await self._sleep(backoff)
                 backoff = min(backoff * 2, 30.0)
-        if self._push:
-            self._push.stop()
         await self.client.close()
 
     async def _sleep(self, seconds: float) -> None:
@@ -99,29 +98,6 @@ class Adapter:
             await asyncio.wait_for(self._stopped.wait(), seconds)
         except asyncio.TimeoutError:
             pass
-
-    def _setup_pusher(self, session: dict) -> None:
-        import os
-        listen = os.environ.get("FINROD_PUSH_LISTEN", "127.0.0.1:8788")
-        host, _, port = listen.rpartition(":")
-        try:
-            self._push = PushListener(host or "127.0.0.1", int(port or 8788))
-            self._push.start()
-        except OSError as exc:
-            logger.warning("step=pusher listener failed (%s)", type(exc).__name__)
-            self._push = None
-            return
-        device_id = session.get("device_id") or "finrod"
-
-        async def register() -> None:
-            try:
-                await self.client.set_pusher(
-                    self._token, app_id="finrod", pushkey=f"finrod:{device_id}",
-                    url=f"http://{host or '127.0.0.1'}:{port or 8788}/push", device_id=device_id)
-            except Exception as exc:
-                logger.warning("step=pusher failed (%s)", type(exc).__name__)
-
-        asyncio.get_running_loop().create_task(register())
 
     # -- sync processing ------------------------------------------------------
     async def _on_sync(self, sync: dict) -> None:
