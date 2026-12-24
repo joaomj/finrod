@@ -26,22 +26,24 @@ def _segments(text: str):
         yield in_fence, "\n".join(buf)
 
 
+_DASH_SPLIT = re.compile(r"(```.*?```|`[^`\n]*`)", re.DOTALL)
+
+
 def transform_dashes(text: str) -> str:
-    """No em/en dashes reaching the user outside code (house style)."""
+    """No em/en dashes reaching the user outside code (`withoutDashes` in
+    the TS server, ported exactly: odd split parts are code)."""
+    parts = _DASH_SPLIT.split(text)
+    # An unclosed fence runs to the end of the text (the TS regex's `$` arm).
     out = []
-    for is_code, seg in _segments(text):
-        if is_code:
-            out.append(seg)
-            continue
-        pieces = re.split(r"(`[^`\n]*`)", seg)
-        for piece in pieces:
-            if piece.startswith("`"):
-                out.append(piece)
-            else:
-                piece = piece.replace(" — ", ", ").replace(" —", ",").replace("— ", ", ")
-                piece = piece.replace("—", "-").replace("–", "-")
-                out.append(piece)
-    return "\n".join(out)
+    for index, part in enumerate(parts):
+        if index % 2:
+            out.append(part)
+        else:
+            part = re.sub(r"^([ \t]*)[—–][ \t]+", r"\1- ", part, flags=re.M)
+            part = re.sub(r"[ \t]*—[ \t]*|[ \t]+–[ \t]+", ", ", part)
+            part = part.replace("–", "-")
+            out.append(part)
+    return "".join(out)
 
 
 def code_unseen(text: str, unseen: list[str] | None) -> str:

@@ -112,11 +112,24 @@ async def _notice(config: Config, profile: str, text: str) -> int:
         await core.close()
 
 
+def _migrate(config: Config, old_db: Path, profile: str) -> int:
+    from finrod.migrate import migrate
+    from finrod.store import Store
+
+    store = Store(config.profile_dir(profile) / "finrod.sqlite")
+    try:
+        counts = migrate(old_db, store)
+        print("migrated " + ", ".join(f"{k}={v}" for k, v in counts.items()))
+        return 0
+    finally:
+        store.close()
+
+
 def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     _configure_logging()
-    if not argv or argv[0] not in ("serve", "notice", "health"):
-        print("usage: finrod serve | finrod notice <text> | finrod health", file=sys.stderr)
+    if not argv or argv[0] not in ("serve", "notice", "health", "migrate"):
+        print("usage: finrod serve | finrod notice <text> | finrod health | finrod migrate --old-db PATH [--profile NAME]", file=sys.stderr)
         return 2
     command, rest = argv[0], argv[1:]
     try:
@@ -124,6 +137,23 @@ def main(argv: list[str] | None = None) -> int:
             config = load_config(need_users=True, need_matrix=True)
             return asyncio.run(_serve(config))
         config = load_config()
+        if command == "migrate":
+            old_db = None
+            profile = os.environ.get("FINROD_PROFILE", "default")
+            args = list(rest)
+            while args:
+                flag = args.pop(0)
+                if flag == "--old-db" and args:
+                    old_db = Path(args.pop(0))
+                elif flag == "--profile" and args:
+                    profile = args.pop(0)
+                else:
+                    print("usage: finrod migrate --old-db PATH [--profile NAME]", file=sys.stderr)
+                    return 2
+            if old_db is None:
+                print("usage: finrod migrate --old-db PATH [--profile NAME]", file=sys.stderr)
+                return 2
+            return _migrate(config, old_db, profile)
         if command == "health":
             return _health(config)
         # notice
