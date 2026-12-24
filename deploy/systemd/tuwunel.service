@@ -1,0 +1,12 @@
+[Unit]
+Description=Tuwunel Matrix homeserver
+After=network-online.target finrod-data.service
+Wants=finrod-data.service
+
+[Service]
+ExecStart=%h/tuwunel-spike/bin/tuwunel -c %h/.config/finrod/tuwunel.toml
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

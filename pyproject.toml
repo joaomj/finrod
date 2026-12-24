@@ -1,0 +1,33 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "finrod"
+version = "1.0.0"
+description = "Finrod, a personal assistant that lives in Element on a home server."
+requires-python = ">=3.12"
+dependencies = [
+    "pydantic-ai==2.84.0",
+    "httpx>=0.29",
+    "pillow>=11",
+    "mistune>=3",
+    "cryptography>=44",
+]
+
+[project.scripts]
+finrod = "finrod.cli:main"
+
+[dependency-groups]
+dev = [
+    "pytest>=8",
+    "pytest-asyncio>=0.24",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["finrod"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]
+pythonpath = ["."]

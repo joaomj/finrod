@@ -1,0 +1,197 @@
+"""Configuration from the environment, validated at startup.
+
+One env file is the config (Decision 3): no gateway token, no port, no
+internal HTTP API. Errors name the setting and how to fix it, and never
+carry secret values.
+"""
+import os
+import re
+import urllib.parse
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from .prompts import Canary, canary_of
+
+MIN_CONTEXT_TOKENS = 64_000
+DEFAULT_CONTEXT_TOKENS = 150_000
+DEFAULT_TRANSCRIBE_TIMEOUT_MS = 300_000
+
+
+class ConfigError(RuntimeError):
+    pass
+
+
+@dataclass(frozen=True)
+class ModelCapability:
+    images: bool
+    pdf: bool
+    context_window: int
+
+
+# Models Finrod may run, with what they can read. A model outside this
+# table is refused at startup, so a file is never sent to a model that
+# cannot read it (the `readsImages` gate, generalized; Decision 11).
+MODEL_CAPABILITIES: dict[str, ModelCapability] = {
+    "google/gemini-helium": ModelCapability(images=True, pdf=True, context_window=1_048_576),
+    "deepseek/deepseek-v4.1-flash-1017": ModelCapability(images=True, pdf=False, context_window=1_048_576),
+    "deepseek/deepseek-v4.1-flash": ModelCapability(images=True, pdf=False, context_window=1_048_576),
+    "~deepseek/deepseek-pro-latest": ModelCapability(images=False, pdf=False, context_window=1_048_576),
+}
+DEFAULT_MODEL = "google/gemini-helium"
+
+MXID_RE = re.compile(r"^@[^=\s:,]+:[^=\s,]+$")
+
+
+@dataclass
+class Config:
+    openrouter_api_key: str = ""
+    model: str = DEFAULT_MODEL
+    context_tokens: int | None = None
+    data_dir: Path = field(default_factory=lambda: Path(".finrod"))
+    # Matrix user ID -> profile name (its directory under data/profiles).
+    users: dict[str, str] = field(default_factory=dict)
+    matrix_homeserver: str = "http://127.0.0.1:8018"
+    matrix_user: str = ""
+    matrix_password_file: Path | None = None
+    canary: Canary | None = None
+    imladris_url: str | None = None
+    imladris_token: str | None = None
+    imladris_library_token: str | None = None
+    whisper_cli: Path | None = None
+    whisper_model: Path | None = None
+    ffmpeg: str = "ffmpeg"
+    stt_language: str = "pt"
+    transcribe_timeout_ms: int = DEFAULT_TRANSCRIBE_TIMEOUT_MS
+
+    @property
+    def capability(self) -> ModelCapability:
+        return MODEL_CAPABILITIES[self.model]
+
+    @property
+    def effective_context_tokens(self) -> int | None:
+        if self.context_tokens is not None:
+            return self.context_tokens
+        window = self.capability.context_window
+        return DEFAULT_CONTEXT_TOKENS if window > DEFAULT_CONTEXT_TOKENS else None
+
+    def profile_dir(self, profile: str) -> Path:
+        return self.data_dir / "profiles" / profile
+
+
+def _valid_profile(profile: str) -> bool:
+    return bool(re.fullmatch(r"[a-z0-9-]+", profile))
+
+
+def load_config(env: dict[str, str] | None = None, *, need_users: bool = False,
+                need_matrix: bool = False) -> Config:
+    env = os.environ if env is None else env
+    cfg = Config()
+
+    if not env.get("OPENROUTER_API_KEY"):
+        # notice/health do not need the key; the chat does.
+        if need_users or need_matrix:
+            raise ConfigError(
+                "OPENROUTER_API_KEY is not set. On the server, finrod-data.service reads it "
+                "from the Proton Pass item finrod-llm-key; elsewhere, set it in the environment.")
+    cfg.openrouter_api_key = env.get("OPENROUTER_API_KEY", "")
+
+    cfg.model = env.get("FINROD_MODEL") or DEFAULT_MODEL
+    if cfg.model not in MODEL_CAPABILITIES:
+        raise ConfigError(
+            f'FINROD_MODEL "{cfg.model}" is not a model Finrod knows how to read files with. '
+            "Add it to MODEL_CAPABILITIES in finrod/config.py with its image/PDF support.")
+    if env.get("FINROD_CONTEXT_TOKENS") is not None:
+        raw = env["FINROD_CONTEXT_TOKENS"]
+        try:
+            value = int(raw)
+        except ValueError:
+            value = -1
+        if value < MIN_CONTEXT_TOKENS:
+            raise ConfigError(
+                f"FINROD_CONTEXT_TOKENS must be a whole number of tokens, at least {MIN_CONTEXT_TOKENS}; got \"{raw}\".")
+        if cfg.effective_context_tokens is not None and value > cfg.capability.context_window:
+            raise ConfigError(
+                f"FINROD_CONTEXT_TOKENS {value} is more than the model's window "
+                f"({cfg.capability.context_window}). Set it to {cfg.capability.context_window} or less.")
+        cfg.context_tokens = value
+
+    cfg.data_dir = Path(env.get("FINROD_DATA_DIR") or ".finrod").expanduser().resolve()
+
+    users_raw = env.get("FINROD_USERS", "")
+    if users_raw:
+        for pair in users_raw.split(","):
+            pair = pair.strip()
+            if not pair:
+                continue
+            mxid, sep, profile = pair.partition("=")
+            mxid, profile = mxid.strip(), profile.strip()
+            if not sep or not MXID_RE.match(mxid) or not _valid_profile(profile):
+                raise ConfigError(
+                    f'FINROD_USERS entry "{pair}" must be @user:server=profile, '
+                    "such as @marcos:example.org=default.")
+            if mxid in cfg.users:
+                raise ConfigError(f"FINROD_USERS lists {mxid} twice.")
+            cfg.users[mxid] = profile
+    if need_users and not cfg.users:
+        raise ConfigError(
+            "FINROD_USERS is not set. List the Matrix users Finrod answers, such as "
+            "@marcos:example.org=default.")
+
+    cfg.matrix_homeserver = (env.get("MATRIX_HOMESERVER") or cfg.matrix_homeserver).rstrip("/")
+    cfg.matrix_user = env.get("MATRIX_USER", "")
+    if env.get("MATRIX_PASSWORD_FILE"):
+        cfg.matrix_password_file = Path(env["MATRIX_PASSWORD_FILE"]).expanduser()
+    if need_matrix:
+        if not cfg.matrix_user:
+            raise ConfigError("MATRIX_USER is not set. Set it to the bot's full user ID, such as @finrod:example.org.")
+        if not cfg.matrix_password_file:
+            raise ConfigError("MATRIX_PASSWORD_FILE is not set. Set it to the file that holds the bot's password.")
+
+    if env.get("FINROD_CANARY_FILE"):
+        path = Path(env["FINROD_CANARY_FILE"]).expanduser()
+        try:
+            text = path.read_text(encoding="utf-8").strip()
+        except OSError as exc:
+            raise ConfigError(f'FINROD_CANARY_FILE "{path}" is unreadable.') from exc
+        cfg.canary = canary_of(text)
+        if not cfg.canary.parts:
+            raise ConfigError(
+                "FINROD_CANARY_FILE must hold a canary token of at least 16 characters with a digit, "
+                "such as a Canarytokens URL or AWS key.")
+
+    im_url = env.get("FINROD_IMLADRIS_URL") or None
+    im_token = env.get("FINROD_IMLADRIS_TOKEN") or None
+    im_library = env.get("FINROD_IMLADRIS_LIBRARY_TOKEN") or None
+    if bool(im_url) != bool(im_token):
+        raise ConfigError(
+            "Set both FINROD_IMLADRIS_URL and FINROD_IMLADRIS_TOKEN, or neither: "
+            "Finrod copies its messages to Imladris only with both.")
+    if im_library and not im_url:
+        raise ConfigError("FINROD_IMLADRIS_LIBRARY_TOKEN needs FINROD_IMLADRIS_URL and FINROD_IMLADRIS_TOKEN too.")
+    if im_url:
+        parsed = urllib.parse.urlparse(im_url)
+        if parsed.scheme not in ("http", "https") or not parsed.netloc:
+            raise ConfigError(
+                f'FINROD_IMLADRIS_URL must be Imladris\'s MCP endpoint, such as http://host:8765/mcp; got "{im_url}".')
+    cfg.imladris_url, cfg.imladris_token, cfg.imladris_library_token = im_url, im_token, im_library
+
+    whisper_cli = env.get("FINROD_WHISPER_CLI") or None
+    whisper_model = env.get("FINROD_WHISPER_MODEL") or None
+    if bool(whisper_cli) != bool(whisper_model):
+        raise ConfigError(
+            "Set both FINROD_WHISPER_CLI and FINROD_WHISPER_MODEL, or neither (voice is then off): "
+            "the whisper-cli binary and its model file.")
+    if whisper_cli:
+        cfg.whisper_cli = Path(whisper_cli).expanduser()
+        cfg.whisper_model = Path(whisper_model).expanduser()
+    cfg.ffmpeg = env.get("FINROD_FFMPEG") or "ffmpeg"
+    cfg.stt_language = env.get("FINROD_STT_LANGUAGE") or "pt"
+    if env.get("FINROD_TRANSCRIBE_TIMEOUT_MS"):
+        raw = env["FINROD_TRANSCRIBE_TIMEOUT_MS"]
+        try:
+            cfg.transcribe_timeout_ms = int(raw)
+        except ValueError:
+            cfg.transcribe_timeout_ms = -1
+        if cfg.transcribe_timeout_ms <= 0:
+            raise ConfigError(f'FINROD_TRANSCRIBE_TIMEOUT_MS must be a positive number of milliseconds; got "{raw}".')
+    return cfg

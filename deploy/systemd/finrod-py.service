@@ -1,0 +1,16 @@
+[Unit]
+Description=Finrod (Python) chat server and Matrix bot
+After=network-online.target finrod-data.service tuwunel.service
+Wants=finrod-data.service tuwunel.service
+
+[Service]
+WorkingDirectory=%h/finrod-build
+EnvironmentFile=-%h/.local/share/finrod/finrod-py.env
+EnvironmentFile=-%t/finrod/openrouter.env
+EnvironmentFile=-%t/finrod/imladris.env
+ExecStart=%h/finrod-build/.venv/bin/finrod serve
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target
