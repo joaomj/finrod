@@ -582,6 +582,25 @@ field, or the user is created passwordless.)
 Step 2 remaining at cutover only: a real-device Element login/push
 sanity check (deferred gate, Step 4).
 
+### Step 3 — data migration (2026-12-24)
+
+`finrod migrate --old-db <pi-durable finrod.sqlite> [--profile NAME]`
+(`finrod/migrate.py`) replays the TS `Transcript` fold over the old
+conversation's entries — including tool-result trust state, voice/file
+extras, notice/recap rows, error rows — and writes the new store
+with entry ids preserved, rows marked delivered and mirrored, and
+the compaction boundary taken from the pi.compaction head.
+
+Dry run on a copy of the production log (inside the encrypted
+volume; copy removed after): 358 entries → **226 messages** (111
+user, 115 assistant; 20 tainted, 16 with sources, 1 with unseen),
+max id **3607** (the Step 0 watermark), boundary 2367 (the
+compaction head). Cross-check server-side against Imladris
+(library token): the finrod source's item id set and the migrated
+non-empty id set are **identical** (226 = 226, no diffs either way).
+The real migration runs fresh at cutover so messages sent in the
+meantime are included.
+
 ## Risks and open points
 
 - **Hand-rolled Matrix client.** The ~8-call plaintext surface is ours
