@@ -80,7 +80,7 @@ def _health(config: Config) -> int:
     profiles = sorted(set(config.users.values())) or [os.environ.get("FINROD_PROFILE", "default")]
     healthy = True
     for profile in profiles:
-        path = config.profile_dir(profile) / "finrod.sqlite"
+        path = config.profile_dir(profile) / "transcript.sqlite"
         if not path.exists():
             print(f"{profile}: no transcript yet")
             continue
@@ -116,7 +116,7 @@ def _migrate(config: Config, old_db: Path, profile: str) -> int:
     from finrod.migrate import migrate
     from finrod.store import Store
 
-    store = Store(config.profile_dir(profile) / "finrod.sqlite")
+    store = Store(config.profile_dir(profile) / "transcript.sqlite")
     try:
         counts = migrate(old_db, store)
         print("migrated " + ", ".join(f"{k}={v}" for k, v in counts.items()))

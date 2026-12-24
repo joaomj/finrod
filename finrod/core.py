@@ -80,7 +80,7 @@ class Core:
         self.profile = profile
         self.profile_dir = config.profile_dir(profile)
         self.profile_dir.mkdir(parents=True, exist_ok=True)
-        self.store = store or Store(self.profile_dir / "finrod.sqlite")
+        self.store = store or Store(self.profile_dir / "transcript.sqlite")
         self.instructions = with_canary(finrod_prompt(), config.canary)
         if model is None:
             model, model_settings = build_model(config)
