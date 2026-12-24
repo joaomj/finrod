@@ -12,6 +12,7 @@ dependencies = [
     "httpx>=0.29",
     "pillow>=11",
     "mistune>=3",
+    "cryptography>=44",
 ]
 
 [project.scripts]
