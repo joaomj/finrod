@@ -642,11 +642,24 @@ Findings during the window:
   env files need `%t`.
 
 Verified: API text roundtrip, Vivobook + iPhone Element logins,
-push delivery, bot answers in the new DM. **Pending: host reboot
-gate** (operator-run `sudo reboot`; then confirm finrod-data
-unlock → Tuwunel DB on the encrypted volume → bot, unaided).
-Merge to main + release tag after that gate (Step 5 decommissions
-the old units' files and the release machinery).
+push delivery, bot answers in the new DM.
+
+**Reboot gate (done 2026-12-24, after one fix).** Operator rebooted
+the host (`minipc` is the only sudo account; `joao` has none).
+`finrod-data` unlocked unaided and Tuwunel's database opened on
+the encrypted volume, but the old **Podman quadlet** units
+(`~/.config/containers/systemd/matrix-{synapse,mas,pg}.container`)
+are `generated` — `disable` does not apply, and the generator
+recreated them at boot: Synapse squatted `127.0.0.1:8008`, Tuwunel
+failed to bind, and the bot's login got Synapse's MAS-mode 404
+until its systemd start-limit stopped retries. Fix: move the three
+`.container` files to `~/.config/containers/systemd.disabled/`
+(rollback = move back), `daemon-reload`, start Tuwunel + bot.
+Post-fix: both units active, bot syncing with its persisted token,
+`matrix-synapse.service` now `not-found`. The generator only sees
+files present at boot, so the next reboot stays clean. (Sudo note:
+only `minipc@minipc-linux` has sudo.) Merge + release tag after
+this gate; Step 5 decommissions the remaining old files.
 
 ## Risks and open points
 
