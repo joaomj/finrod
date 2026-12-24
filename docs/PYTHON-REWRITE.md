@@ -513,6 +513,75 @@ the production project's dependencies), httpx.
   `readsImages` gate) *and* keep the native pin — both layers, neither
   trusted alone.
 
+### Step 2 — build the single Python process (2026-12-24)
+
+Built in the repo on `python-rewrite` (`finrod/` package, `pyproject.toml`
+with pydantic-ai pinned at 2.84.0):
+
+- `config.py` — one env file, validated at startup: model-capability
+  registry (image/PDF support per model; unknown model refused),
+  context-token floor, `FINROD_USERS` (`@user:server=profile`),
+  canary, Imladris pair, whisper pair. No port, no gateway token.
+- `store.py` — one SQLite transcript per profile (WAL, synchronous
+  FULL): message numbers are ids in append order; `event_id` unique
+  (inbound dedupe), `delivered` (pending sends), `mirrored` (Imladris
+  watermark per row), compaction boundary, pending file blobs deleted
+  past the cap. Supports Step 3's entry-id-preserving import.
+- `core.py` — per-profile exchanges behind a lock: startup recovery
+  (unanswered user message → "Interrupted."), history rebuilt from
+  the store with tainted answers quarantined (tool name retained),
+  the unstored reminder note beside the latest user message,
+  capability-gated file admission before commit, PDF provider
+  rejection converts to an unreadable-file reply with the blob never
+  joining history, compaction by reported usage at
+  `FINROD_CONTEXT_TOKENS` (matching TS reserve-token semantics: cap
+  moved to the configured token count), mirroring after each commit,
+  ChatGPT import, notices.
+- `memory_mcp.py` / `tools.py` — generic MCP discovery over
+  *persistent* FastMCP clients; read tools exposed as Finrod-owned
+  `memory_`/`library_` dynamic tools (advertised JSON schema carried
+  via the tool `prepare` hook), write tools never offered to the
+  model; append tool found by advertised annotations. Egress
+  accounting (`seen`/`written` places with the echo rule), fetch
+  budget, canary refusals, sources, unseen links ported from
+  `chat.ts`/`tools.ts` — including taint on any untrusted tool and
+  the model-written-address echo exclusion.
+- `voice.py` — ffmpeg decode + whisper.cpp subprocess per note
+  (small q8_0), private temp dir deleted after transcription,
+  transcripts never logged.
+- `files.py` — image fit ported (Pillow), PDF passed natively with a
+  minimal structural check, text extraction capped; admission
+  refuses oversize/unsupported/model-cannot before commit.
+- `matrix_client.py` / `adapter.py` / `delivery.py` — the gateway's
+  replacement: persisted login/sync, invite gating (known join +
+  history read-back, strangers left, third-person rooms ignored),
+  encrypted-media decryption, plain refusal replies, typing,
+  deterministic-txn delivery resumed from `pending_deliveries`,
+  markdown rendering with unseen links as code, dash cleanup
+  outside code, long-answer splitting with balanced fences, and an
+  `event_id_only` pusher to a loopback sink listener
+  (`FINROD_PUSH_LISTEN`, default `127.0.0.1:8788`).
+- `cli.py` — `finrod serve|notice|health` (notice/health reproduce
+  the operator tools without the old kind system).
+
+Tests: 31 behavior tests (`tests/`, scripted FunctionModel + MCP
+stand-ins + fake Matrix client) port the `server.test.ts` /
+`gateway.test.ts` scenarios — recovery, dedupe, canary, injection
+and budget refusals, trusted/tainted memory quarantine, discovery
+retry, compaction, mirror-once across outages, ChatGPT authors,
+voice labeling, unseen/sources, invite gating, read-back, encrypted
+voice, delivery resume, splitting. **Real-homeserver smoke
+(`tests/smoke_e2e.py`, manual/env-gated) passed against the Tuwunel
+spike with the production model**: invite join, pre-join message
+answered via read-back, text roundtrip, adapter restart with
+nothing pending or duplicated, `event_id_only` pusher registered,
+transcript committed in order. (Smoke accounts are created via the
+shared-secret admin register — its body must carry the `password`
+field, or the user is created passwordless.)
+
+Step 2 remaining at cutover only: a real-device Element login/push
+sanity check (deferred gate, Step 4).
+
 ## Risks and open points
 
 - **Hand-rolled Matrix client.** The ~8-call plaintext surface is ours
