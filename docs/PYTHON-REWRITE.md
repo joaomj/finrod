@@ -424,6 +424,41 @@ Operational notes:
   cutover-window check, together with the deferred reboot-on-gocryptfs
   and unlock-failure gates.
 
+### Voice spike — whisper.cpp subprocess (2026-12-24)
+
+Whisper.cpp v1.9.6 `whisper-cli` (built from source, `-march=native`, 4
+threads) vs the current faster-whisper `small`/int8 Portuguese pipeline,
+over the 6 ChatGPT-import recordings on the server (6 files, 1,117 s
+total, m4a decoded to 16 kHz mono WAV with a static ffmpeg 7.0.2).
+Reference transcripts are the ones the current pipeline stored at import.
+Agreement is measured as word error rate between the two transcripts
+(both are the same Whisper `small` model; this measures disagreement
+between implementations, not accuracy against a human transcript).
+
+- **small q8_0 (253 MiB model) — adopted.** All 6 files: **5.3%
+  disagreement** (5.25% ignoring accents), **341 s wall for 1,117 s of
+  audio (~3× realtime)**, peak RSS **650 MiB**.
+- **small f16 (466 MiB):** on the 2 longest files, 6.5% disagreement,
+  3.1× realtime, 863 MiB peak. Bigger and slower for no agreement gain
+  (the int8 reference naturally agrees most with another quantized
+  model).
+- **small q5_1 (182 MiB): rejected.** First file already showed 9.0%
+  disagreement vs q8_0's 5.9% on the same file, and slower wall time
+  (80.7 s vs 56.7 s) despite the smaller model. Dominated on every axis
+  except disk/RSS.
+- **Short-note cold start (5 s clip, q8_0, model loaded per note):
+  4.0 s wall**, consistent across 3 runs. The current container pipeline
+  measured 4.2–5.8 s on the same clip. Per-note model reload is
+  therefore **not a regression** — today also loads the model (and
+  starts a container) per note. A managed `whisper-server` would save
+  part of those ~4 s and is not worth the extra lifecycle.
+
+Verdict: Decision 3 stands as written — `ffmpeg` decode +
+`whisper-cli` subprocess per note, `small` **q8_0**, language `pt`,
+stdout captured and never logged. Deployment artifacts to pin:
+whisper.cpp v1.9.6 binary (built `-march=native` for the server CPU)
+and the q8_0 model file.
+
 ## Risks and open points
 
 - **Hand-rolled Matrix client.** The ~8-call plaintext surface is ours
