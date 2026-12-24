@@ -1,0 +1,1 @@
+The messages before #{{first}} are no longer shown here. To recall something from them, search with the `memory_` tools using words from what you need to remember; results name each message by its number, such as #123. Files and images sent before #{{first}} are gone; if you need one, ask the user to send it again.
