@@ -1,9 +1,10 @@
 # Python rewrite plan
 
-Status: **decided, not started.** Agreed after the pi 1.10 migration was scoped
+Status: **Step 0 done, deployment spike done; voice and vertical-slice spikes
+pending.** Agreed after the pi 1.10 migration was scoped
 and the pi-* stack was judged overkill for a chatbot with tools. This document
 is the plan to return to; it supersedes the pi 1.10 migration for the Finrod
-core.
+core. Spike findings are recorded under "Spike findings" below.
 
 ## Why
 
@@ -200,7 +201,12 @@ core.
     esbuild bundle, `npm ci` in the tarball, and the manual Node install go
     away. Backup coverage is unchanged in kind — the encrypted folder now
     also holds the homeserver `/data`.
-14. **Homeserver: Synapse by default, Tuwunel if the spike passes.**
+14. **Homeserver: Tuwunel (decided 2026-12-24; spike was validation, not a
+    comparison).** The maintainer chose Tuwunel outright, so no Synapse
+    candidate was run. The spike checked whether Tuwunel works for this
+    deployment (see Spike findings); it passed every gate tested on the
+    server. Synapse remains the fallback only if a deferred gate (reboot/
+    unlock at cutover) fails.
     Tuwunel is a single-binary Rust homeserver (successor to conduwuit,
     Apache-2.0, staffed development) with an embedded RocksDB database,
     native password auth, Simplified Sliding Sync (what Element X needs
@@ -337,6 +343,87 @@ CLI subcommands, not an API.
    `README.md` (privacy section), `docs/ARCHITECTURE.md`,
    `docs/OPERATIONS.md`, and the systemd units to the 2-unit shape.
 
+## Spike findings
+
+### Step 0 — snapshots & mirror verification (2026-12-24)
+
+- Fresh manual backups taken and verified in the daily Cloud Storage
+  bucket: Finrod's `data.crypt` (restore check: 4 databases intact) and
+  Imladris's encrypted data (2 databases, 10,255 items). `~/matrix` is
+  covered by the mini PC's daily restic backup (Btrfs snapshot of `/home`),
+  which succeeded the same morning.
+- Imladris mirror verified complete, both by watermark and by row count in
+  Imladris itself: Finrod thread 2 has 226 text messages, max ID 3607 =
+  watermark 3607, and Imladris holds `finrod` 226 items (max source_id
+  3607). The ChatGPT import has 9,341 messages (none empty), max ID 9341 =
+  watermark 9341, and Imladris holds `chatgpt` 9,341 items. The trusted
+  subset (222 Finrod / 4,419 ChatGPT) reflects tainted/other rows stored
+  outside the trusted read scope, as designed.
+
+### Deployment spike — Tuwunel validation (2026-12-24)
+
+Tuwunel v2.1.1 (x86_64-v1 `.zst` binary, SHA256 verified against the
+release `SHA256SUMS`) run as a systemd user unit on the mini PC: loopback
+only, temporary Tailscale Serve port, `server_name` test name, federation
+off, registration off, database inside Finrod's gocryptfs volume.
+Production `~/matrix` was not touched. Idle RSS ~93 MiB.
+
+Passed:
+
+- Native password auth; registration off enforced (403). Accounts created
+  the production way, via Synapse-admin shared-secret registration
+  (`/_synapse/admin/v1/register` HMAC) — the cutover install script can
+  rely on this.
+- Plaintext DM room create/join/send; typing works.
+- Classic `/sync` works (the bot's path). Element X's path also works:
+  **simplified sliding sync** at
+  `POST /_matrix/client/unstable/org.matrix.simplified_msc3575/sync`,
+  with `timeline_limit` **inside each list**, not top-level. The classic
+  MSC3575 endpoint and `/v1/sync` are not routed (404).
+- Media: upload works; the legacy unauthenticated `/media/v3/` download
+  is disabled by default ("Unauthenticated media is disabled").
+  Authenticated media works: `/_matrix/client/v1/media/download/...` and
+  `/thumbnail/...`. The hand-rolled client must use the v1 paths.
+- Restart persistence (accounts, rooms, sessions survive a unit restart)
+  and backup→restore: a stopped copy of the RocksDB directory started on
+  another port answers `whoami` with a pre-copy token and syncs the same
+  room.
+
+Push notifications (plaintext rooms) — the main privacy gate:
+
+- Pusher registration is `POST /_matrix/client/v3/pushers/set` (PUT gets
+  405). What the push gateway receives depends only on the pusher's
+  `format` (Tuwunel `send.rs`, `route.event_id_only()`):
+  - Default format: the gateway receives `content: {body, msgtype}`
+    plus sender/room display names — i.e. the message text leaves for
+    matrix.org.
+  - `data.format = "event_id_only"`: the gateway receives only
+    `event_id`, `room_id`, and unread counts. No body, no sender.
+- Element X on iOS registers its pusher with **`format: .eventIdOnly`**
+  (element-x-ios `NotificationService.swift`, release 26.12.3), so under
+  plaintext rooms matrix.org learns no more than it does today from
+  encrypted rooms. This was verified by capturing a local pusher payload
+  (the spike temporarily set `network.http.ip_range_denylist = []`;
+  production keeps the default denylist, which refuses loopback/private
+  pusher URLs and does not affect the public matrix.org gateway).
+
+Operational notes:
+
+- Repeated password logins are rate-limited (429, retry after ~4
+  minutes). Normal sign-in is unaffected; the cutover script must log in
+  once and persist the session, never probe-login.
+- Config is the v2 shape: `[global]` with `server_name`,
+  `database_path`, `address`, `port`; `[global.federation] enable`;
+  `[global.registration] shared_secret_file`;
+  `[global.authentication] emergency_password`.
+- A real-device Element X sign-in to the spike was deliberately skipped:
+  multi-account support in Element X iOS only landed in Dec 2026, and
+  older builds are single-account, so testing meant logging the
+  maintainer out of the production account. The endpoint Element X
+  uses (simplified sliding sync) is verified; device login remains a
+  cutover-window check, together with the deferred reboot-on-gocryptfs
+  and unlock-failure gates.
+
 ## Risks and open points
 
 - **Hand-rolled Matrix client.** The ~8-call plaintext surface is ours
@@ -421,10 +508,10 @@ CLI subcommands, not an API.
 
 ## Done criteria
 
-- [ ] Spikes passed (fresh homeserver on gocryptfs incl. the Tuwunel
-      gate and iPhone push; hand-rolled Matrix slice incl. sync token/
-      txn ids; whisper.cpp subprocess benchmark; PDF native-only gate
-      verified)
+- [ ] Spikes passed (fresh Tuwunel on gocryptfs incl. iPhone push
+      format — **done 2026-12-24**, see Spike findings; hand-rolled
+      Matrix slice incl. sync token/txn ids; whisper.cpp subprocess
+      benchmark; PDF native-only gate verified)
 - [ ] One Finrod process replaces gateway + core(s); tests green incl.
       real-homeserver smoke test against the new process
 - [ ] Transcript migrated with entry IDs preserved; Imladris mirror
