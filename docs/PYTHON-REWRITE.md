@@ -459,6 +459,60 @@ stdout captured and never logged. Deployment artifacts to pin:
 whisper.cpp v1.9.6 binary (built `-march=native` for the server CPU)
 and the q8_0 model file.
 
+### Vertical slice — Matrix client + Pydantic AI + MCP + PDF (2026-12-24)
+
+Code: `spike/vertical-slice/` (`matrix_client.py`, `spike_tests.py`),
+run on the mini PC against the Tuwunel spike with no manual steps
+(accounts created via the admin API, triggers sent via the API, replies
+verified via a second user's sync). Pydantic AI **2.84.0** (to pin in
+the production project's dependencies), httpx.
+
+- **Hand-rolled Matrix client: all checks pass.** Login persists
+  token/device (no re-login against the rate limiter); sync token is
+  saved only after a batch is processed; deterministic send transaction
+  IDs dedupe a resend (same txn twice = one timeline event); typing is
+  visible to the other user in sync ephemera; authenticated v1 media
+  download/thumbnail return the uploaded bytes.
+- **Join edge (Decision 8 amendment):** a message sent *before* the bot
+  joins never arrives via sync — the token advances past the invite and
+  the join. On join (and startup catch-up) the bot must read
+  `GET /rooms/{id}/messages` history back and dedupe by `event_id`.
+  Verified: a trigger sent before the bot started was caught this way
+  and answered once. Steady-state catch-up while down is still just
+  the persisted sync token.
+- **Crash replay works as designed:** the bot was killed mid-turn
+  (before saving token or processed-ID) and on restart replayed the
+  same event and answered exactly once — processed IDs are saved only
+  after a successful send, and the reply txn ID is deterministic.
+- **Streaming:** in 2.84, `agent.run_stream_events()` is an async
+  context manager (`async with ... as stream`); final output is taken
+  from the result event. Typing on → streamed run → send worked
+  end-to-end in Element-facing rooms (verified via API).
+- **MCP discovery is generic as Decision 9 requires.** Imladris
+  advertises `search_items`, `get_item`, `get_thread`, `list_items`
+  (read-only) and `append` (write); the agent called `search_items`
+  through `MCPToolset` with no Finrod-side tool names. Exa likewise
+  (`web_search_exa` called). The read/write filter reads the tools'
+  `readOnlyHint` annotation (FastMCP has renamed the attribute to
+  `read_only_hint`; read both). Exa stays wrapped by Finrod's own
+  `web_search`/`web_fetch` tools in production, per Decision 9.
+- **PDFs (Decision 11), with one correction:** pin the native engine
+  via `extra_body` plugins
+  (`{"id": "file-parser", "pdf": {"engine": "native"}}`) plus
+  zero-retention provider settings. The production model
+  (google/gemini-helium) read a test PDF's marker on both turns
+  (622 input tokens turn 1; 719 turn 2 — the PDF is resent in history
+  and charged again, as expected). A text-only model
+  (~deepseek/deepseek-pro-latest) was rejected by the provider (400)
+  under the native pin **both** with our profile override and when
+  bypassing it — server-side parsing never happens. **Correction:**
+  in pydantic-ai 2.84 the `supports_document_input=False` profile
+  override alone did not stop the request locally (the rejection
+  surfaced as a provider error). Production must therefore gate PDF
+  admission in Finrod's own model-capability config (like today's
+  `readsImages` gate) *and* keep the native pin — both layers, neither
+  trusted alone.
+
 ## Risks and open points
 
 - **Hand-rolled Matrix client.** The ~8-call plaintext surface is ours
@@ -543,10 +597,11 @@ and the q8_0 model file.
 
 ## Done criteria
 
-- [ ] Spikes passed (fresh Tuwunel on gocryptfs incl. iPhone push
-      format — **done 2026-12-24**, see Spike findings; hand-rolled
-      Matrix slice incl. sync token/txn ids; whisper.cpp subprocess
-      benchmark; PDF native-only gate verified)
+- [ ] Spikes passed (**all done 2026-12-24**, see Spike findings:
+      Tuwunel deployment incl. push format, whisper.cpp benchmark,
+      vertical slice incl. sync token/txn ids and PDF native-only
+      gate. Still deferred to the cutover window: host reboot on
+      gocryptfs, unlock-failure behavior, real-device Element login)
 - [ ] One Finrod process replaces gateway + core(s); tests green incl.
       real-homeserver smoke test against the new process
 - [ ] Transcript migrated with entry IDs preserved; Imladris mirror
