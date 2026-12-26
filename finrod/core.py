@@ -12,6 +12,7 @@ import json
 import logging
 import sqlite3
 import time
+import uuid
 from pathlib import Path
 
 from pydantic_ai import Agent, RunContext, Tool
@@ -55,21 +56,26 @@ def _clean_schema(schema: dict) -> dict:
 
 
 def build_model(config: Config):
-    from pydantic_ai.models.openrouter import OpenRouterModel
+    from pydantic_ai.models.openai import OpenAIChatModel
+    from pydantic_ai.providers.openai import OpenAIProvider
 
     cap = config.capability
     settings: dict = {
-        "openrouter_provider": {"zdr": True, "data_collection": "deny"},
         "max_tokens": 32_000,
+        "openai_reasoning_effort": config.reasoning_effort,
+        "openai_store": False,
+        # OpenCode Go rejects requests without a session-routing header.
+        "extra_headers": {"x-opencode-session": str(uuid.uuid4())},
     }
-    if cap.pdf:
-        settings["extra_body"] = {"plugins": [{"id": "file-parser", "pdf": {"engine": "native"}}]}
     profile = {
         "supports_image_input": cap.images,
         "supports_document_input": cap.pdf,
         "supported_document_media_types": ("application/pdf",) if cap.pdf else (),
+        "openai_chat_thinking_field": "reasoning_content",
     }
-    return OpenRouterModel(config.model, profile=profile), settings
+    provider = OpenAIProvider(base_url=config.base_url,
+                              api_key=config.opencode_go_api_key or "unset")
+    return OpenAIChatModel(config.model, provider=provider, profile=profile), settings
 
 
 class Core:

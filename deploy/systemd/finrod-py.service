@@ -6,7 +6,7 @@ Wants=finrod-data.service tuwunel.service
 [Service]
 WorkingDirectory=%h/finrod-build
 EnvironmentFile=-%h/.local/share/finrod/finrod-py.env
-EnvironmentFile=-%t/finrod/openrouter.env
+EnvironmentFile=-%t/finrod/opencode-go.env
 EnvironmentFile=-%t/finrod/imladris.env
 ExecStart=%h/finrod-build/.venv/bin/finrod serve
 Restart=on-failure

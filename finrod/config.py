@@ -1,6 +1,6 @@
 """Configuration from the environment, validated at startup.
 
-One env file is the config (Decision 3): no gateway token, no port, no
+One env file is the config: no gateway token, no port, no
 internal HTTP API. Errors name the setting and how to fix it, and never
 carry secret values.
 """
@@ -28,24 +28,31 @@ class ModelCapability:
     context_window: int
 
 
-# Models Finrod may run, with what they can read. A model outside this
-# table is refused at startup, so a file is never sent to a model that
-# cannot read it (the `readsImages` gate, generalized; Decision 11).
+# Known models and what they can read, for the file-admission gate. A
+# model outside this table is refused at startup, so a file is never
+# sent to a model that cannot read it; which tabled model
+# runs, the endpoint, and the effort are configuration, not code.
+# On OpenCode Go, `deepseek-v4.1-flash` is DeepSeek V4.1 Flash 1214: it
+# reads images but no PDFs, so PDFs are refused at admission.
 MODEL_CAPABILITIES: dict[str, ModelCapability] = {
-    "google/gemini-helium": ModelCapability(images=True, pdf=True, context_window=1_048_576),
-    "deepseek/deepseek-v4.1-flash-1017": ModelCapability(images=True, pdf=False, context_window=1_048_576),
-    "deepseek/deepseek-v4.1-flash": ModelCapability(images=True, pdf=False, context_window=1_048_576),
-    "~deepseek/deepseek-pro-latest": ModelCapability(images=False, pdf=False, context_window=1_048_576),
+    "deepseek-v4.1-flash": ModelCapability(images=True, pdf=False, context_window=1_000_000),
+    "deepseek-v4.1-flash-fast": ModelCapability(images=True, pdf=False, context_window=1_000_000),
+    "deepseek-v4-pro": ModelCapability(images=False, pdf=False, context_window=1_000_000),
 }
-DEFAULT_MODEL = "google/gemini-helium"
+DEFAULT_MODEL = "deepseek-v4.1-flash"
+DEFAULT_BASE_URL = "https://opencode.ai/inference/go/openai/v1"
+DEFAULT_REASONING_EFFORT = "low"
+REASONING_EFFORTS = ("none", "low", "medium", "high", "xhigh", "max")
 
 MXID_RE = re.compile(r"^@[^=\s:,]+:[^=\s,]+$")
 
 
 @dataclass
 class Config:
-    openrouter_api_key: str = ""
+    opencode_go_api_key: str = ""
     model: str = DEFAULT_MODEL
+    base_url: str = DEFAULT_BASE_URL
+    reasoning_effort: str = DEFAULT_REASONING_EFFORT
     context_tokens: int | None = None
     data_dir: Path = field(default_factory=lambda: Path(".finrod"))
     # Matrix user ID -> profile name (its directory under data/profiles).
@@ -87,14 +94,20 @@ def load_config(env: dict[str, str] | None = None, *, need_users: bool = False,
     env = os.environ if env is None else env
     cfg = Config()
 
-    if not env.get("OPENROUTER_API_KEY"):
+    if not env.get("OPENCODE_GO_API_KEY"):
         # notice/health do not need the key; the chat does.
         if need_users or need_matrix:
             raise ConfigError(
-                "OPENROUTER_API_KEY is not set. On the server, finrod-data.service reads it "
+                "OPENCODE_GO_API_KEY is not set. On the server, finrod-data.service reads it "
                 "from the Proton Pass item finrod-llm-key; elsewhere, set it in the environment.")
-    cfg.openrouter_api_key = env.get("OPENROUTER_API_KEY", "")
+    cfg.opencode_go_api_key = env.get("OPENCODE_GO_API_KEY", "")
 
+    cfg.base_url = (env.get("FINROD_MODEL_BASE_URL") or DEFAULT_BASE_URL).rstrip("/")
+    cfg.reasoning_effort = env.get("FINROD_REASONING_EFFORT") or DEFAULT_REASONING_EFFORT
+    if cfg.reasoning_effort not in REASONING_EFFORTS:
+        raise ConfigError(
+            f'FINROD_REASONING_EFFORT "{cfg.reasoning_effort}" is not a reasoning effort. '
+            f"Use one of: {', '.join(REASONING_EFFORTS)}.")
     cfg.model = env.get("FINROD_MODEL") or DEFAULT_MODEL
     if cfg.model not in MODEL_CAPABILITIES:
         raise ConfigError(

@@ -5,17 +5,20 @@ from finrod.store import Store
 
 
 def test_users_parsed_and_validated():
-    cfg = load_config({"OPENROUTER_API_KEY": "test", "FINROD_USERS": "@marcos:example.org=default, @finrod:example.org=bot"}, need_users=True)
+    cfg = load_config({"OPENCODE_GO_API_KEY": "test", "FINROD_USERS": "@marcos:example.org=default, @finrod:example.org=bot"}, need_users=True)
     assert cfg.users == {"@marcos:example.org": "default", "@finrod:example.org": "bot"}
     with pytest.raises(ConfigError, match="FINROD_USERS"):
-        load_config({"OPENROUTER_API_KEY": "test"}, need_users=True)
+        load_config({"OPENCODE_GO_API_KEY": "test"}, need_users=True)
     with pytest.raises(ConfigError, match="=profile"):
-        load_config({"OPENROUTER_API_KEY": "test", "FINROD_USERS": "marcos=default"}, need_users=True)
+        load_config({"OPENCODE_GO_API_KEY": "test", "FINROD_USERS": "marcos=default"}, need_users=True)
     with pytest.raises(ConfigError, match="twice"):
-        load_config({"OPENROUTER_API_KEY": "test", "FINROD_USERS": "@a:x.org=default,@a:x.org=other"}, need_users=True)
+        load_config({"OPENCODE_GO_API_KEY": "test", "FINROD_USERS": "@a:x.org=default,@a:x.org=other"}, need_users=True)
 
 
 def test_model_and_context_validated():
+    assert load_config({}).model == "deepseek-v4.1-flash"
+    with pytest.raises(ConfigError, match="knows how to read"):
+        load_config({"FINROD_MODEL": "google/gemini-helium"})  # not a tabled model any more
     with pytest.raises(ConfigError, match="knows how to read"):
         load_config({"FINROD_MODEL": "someone/unknown"})
     with pytest.raises(ConfigError, match="FINROD_CONTEXT_TOKENS"):
@@ -33,6 +36,27 @@ def test_imladris_pair_validated():
 def test_whisper_pair_validated():
     with pytest.raises(ConfigError, match="FINROD_WHISPER_CLI"):
         load_config({"FINROD_WHISPER_CLI": "/bin/whisper-cli"})
+
+
+def test_model_endpoint_and_effort_come_from_config():
+    from finrod.core import build_model
+
+    model, settings = build_model(load_config({"OPENCODE_GO_API_KEY": "test"}))
+    assert model.model_name == "deepseek-v4.1-flash"
+    assert str(model.base_url).rstrip("/") == "https://opencode.ai/inference/go/openai/v1"
+    assert settings["openai_reasoning_effort"] == "low"
+    assert settings["extra_headers"]["x-opencode-session"]
+    assert "openrouter_provider" not in settings
+
+    cfg = load_config({"OPENCODE_GO_API_KEY": "test", "FINROD_MODEL": "deepseek-v4-pro",
+                       "FINROD_MODEL_BASE_URL": "https://example.invalid/v1/",
+                       "FINROD_REASONING_EFFORT": "high"})
+    model, settings = build_model(cfg)
+    assert model.model_name == "deepseek-v4-pro"
+    assert str(model.base_url).rstrip("/") == "https://example.invalid/v1"
+    assert settings["openai_reasoning_effort"] == "high"
+    with pytest.raises(ConfigError, match="FINROD_REASONING_EFFORT"):
+        load_config({"FINROD_REASONING_EFFORT": "turbo"})
 
 
 def test_store_order_dedupe_and_integrity(tmp_path):

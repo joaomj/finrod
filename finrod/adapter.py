@@ -1,6 +1,6 @@
 """The Matrix adapter: one bot account, sync loop, routing, delivery.
 
-Replaces the TS gateway (Decision 10): invites from known users are
+Replaces the TS gateway: invites from known users are
 joined (with a history read-back for messages sent before the join),
 strangers' invites are left, rooms with a third person are ignored,
 media is downloaded (decrypted when Element encrypted it) and handed

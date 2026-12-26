@@ -5,7 +5,7 @@ join, a message sent before the join (history read-back), a text
 roundtrip, an image roundtrip, delivery resume after an adapter
 and restart. Prints PASS lines only.
 
-Env: OPENROUTER_API_KEY, FINROD_MODEL (optional),
+Env: OPENCODE_GO_API_KEY, FINROD_MODEL (optional),
 FINROD_SMOKE_URL, FINROD_SMOKE_BOT_USER, FINROD_SMOKE_BOT_PASSWORD_FILE,
 FINROD_SMOKE_HUMAN_USER, FINROD_SMOKE_HUMAN_PASSWORD_FILE,
 FINROD_SMOKE_DATA_DIR (optional).
@@ -57,8 +57,8 @@ async def main() -> None:
     data_dir = pathlib.Path(os.environ.get("FINROD_SMOKE_DATA_DIR", "/tmp/finrod-smoke-data"))
     data_dir.mkdir(parents=True, exist_ok=True)
     config = Config(
-        openrouter_api_key=os.environ["OPENROUTER_API_KEY"],
-        model=os.environ.get("FINROD_MODEL", "google/gemini-helium"),
+        opencode_go_api_key=os.environ["OPENCODE_GO_API_KEY"],
+        model=os.environ.get("FINROD_MODEL", "deepseek-v4.1-flash"),
         data_dir=data_dir,
         users={human: "default"},
         matrix_homeserver=URL,

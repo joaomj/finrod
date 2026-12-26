@@ -1,7 +1,7 @@
-"""File admission, ported from server/files.ts (image fit) with two changes
-Decision 11 licenses: PDFs are passed to the model natively (no local
-text extraction), and admission refuses what the configured model
-cannot read, before anything is committed."""
+"""File admission, ported from server/files.ts (image fit): PDFs are
+passed to the model natively when it can read them (no local text
+extraction), and admission refuses what the configured model cannot
+read, before anything is committed."""
 import io
 import re
 from dataclasses import dataclass
@@ -106,7 +106,7 @@ def prepare_file(name: str, media_type: str | None, data: bytes, capability) -> 
             raise FileRefused("model_cannot_pdf")
         # Minimal structure check (not parsing): a PDF header and an EOF
         # marker near the end. A provider rejection still surfaces as a
-        # failed turn, never as committed history (Decision 11).
+        # failed turn, never as committed history.
         if data[:5] != b"%PDF-" or b"%%EOF" not in data[-2048:]:
             raise FileRefused("unreadable")
         return PreparedFile("pdf", clean, "application/pdf", data)

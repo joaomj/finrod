@@ -5,7 +5,7 @@ that only increase, numbers are the ids themselves (#123 in prompts),
 a model release is written whole or not at all, and a kill mid-answer
 never loses or duplicates a committed message. File bytes a message
 carries live in `pending_files` only until the conversation moves past
-the context cap. The Matrix event id is the dedupe key (Decision 10).
+the context cap. The Matrix event id is the dedupe key.
 """
 import json
 import sqlite3

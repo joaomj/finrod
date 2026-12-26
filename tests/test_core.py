@@ -85,24 +85,25 @@ async def test_file_reaches_model_but_transcript_never_sees_it(tmp_path):
     items = core.fake_store_items
     user_items = [i for i in items if i["author"] == "me"]
     assert user_items and all(i["text"] == "what is this?" for i in user_items)
-    await core.submit_file("read it", "report.pdf", "application/pdf", pdf("pdf words"))
-    assert core.store.messages()[-1].text.startswith("Stub answer to: [application/pdf] read it")
+    # The production model reads no PDFs: refused before anything is committed.
     n = len(core.store.messages())
-    with pytest.raises(FileRefused):
-        await core.submit_file("", "broken.pdf", "application/pdf", b"%PDF-1.4 junk")
+    with pytest.raises(FileRefused) as exc:
+        await core.submit_file("read it", "report.pdf", "application/pdf", pdf("pdf words"))
+    assert exc.value.reason == "model_cannot_pdf"
     assert len(core.store.messages()) == n
 
 
-async def test_text_only_model_refuses_pdf_and_image(tmp_path):
-    config = make_config(tmp_path, model="~deepseek/deepseek-pro-latest")
-    core = make_core(tmp_path, config=config)
+async def test_text_only_capability_refuses_pdf_and_image():
+    from finrod.config import ModelCapability
+    from finrod.files import prepare_file
+
+    text_only = ModelCapability(images=False, pdf=False, context_window=1_000_000)
     with pytest.raises(FileRefused) as exc:
-        await core.submit_file("", "report.pdf", "application/pdf", pdf("words"))
+        prepare_file("report.pdf", "application/pdf", pdf("words"), text_only)
     assert exc.value.reason == "model_cannot_pdf"
     with pytest.raises(FileRefused) as exc:
-        await core.submit_file("", "photo.png", "image/png", png(4, 4))
+        prepare_file("photo.png", "image/png", png(4, 4), text_only)
     assert exc.value.reason == "model_cannot_image"
-    assert core.store.messages() == []
 
 
 async def test_compaction_drops_old_context_and_blobs(tmp_path):

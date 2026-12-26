@@ -1,4 +1,4 @@
-"""Voice notes: ffmpeg decode + whisper.cpp subprocess (Decision 8).
+"""Voice notes: ffmpeg decode + whisper.cpp subprocess.
 
 Audio is written to a private temp dir only while it is transcribed,
 then deleted. The transcript is returned to the caller and never

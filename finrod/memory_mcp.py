@@ -1,6 +1,6 @@
 """MCP connections (Imladris memory/library, Exa research), ported from
 server/mcp.ts, server/research.ts and tools.ts's passthrough — with
-persistent clients instead of a fresh connection per call (Decision 9).
+persistent clients instead of a fresh connection per call.
 Tool discovery stays generic: Finrod asks `tools/list`, exposes the
 read tools itself under `memory_`/`library_` names it owns, and finds
 the batch-append tool by its advertised annotations.

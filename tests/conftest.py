@@ -15,7 +15,7 @@ from tests.fakes import FakeExa, FakeImladris, FakeVoice  # noqa: E402
 
 
 def make_config(tmp_path: Path, **kw) -> Config:
-    kw.setdefault("model", "google/gemini-helium")
+    kw.setdefault("model", "deepseek-v4.1-flash")
     return Config(data_dir=tmp_path, **kw)
 
 

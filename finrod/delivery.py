@@ -1,6 +1,6 @@
 """Rendering an answer for Element: markdown to HTML, unseen links as
 code (Element does not autolink them), dash cleanup, and splitting
-long answers into parts that each render (Decision 10)."""
+long answers into parts that each render."""
 import re
 
 import mistune
