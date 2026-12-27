@@ -8,14 +8,18 @@ in Element over the tailnet. This file lists what comes next, in order.
 
 ### Finrod's voice
 
-Make Finrod sound more human and warm: a wise teacher and a fatherly
-butler, in the spirit of Gandalf, Dumbledore, and Alfred from Batman.
-Remove AI quirks from its replies, such as em dashes and awkward,
-translated-sounding Brazilian Portuguese.
+Make Finrod sound more human and warm: a trusted, fatherly presence
+in the spirit of Alfred in Nolan's Batman films, protective of the
+person without lecturing or controlling them. Remove AI quirks from
+its replies, such as em dashes and awkward, translated-sounding
+Brazilian Portuguese.
 
 Done: an English persona with example replies in
-`finrod/prompts/finrod.md`, and dashes removed in code. Next: tune it on
-DeepSeek, the chat model, then write the Brazilian Portuguese examples.
+`finrod/prompts/finrod.md`, tuned toward that fatherly manner (a
+concern raised once, plainly owned as Finrod's own view, then the
+person's decision respected), and dashes removed in code. Next: tune
+it on DeepSeek, the chat model, then write the Brazilian Portuguese
+examples.
 Open: the dash-to-comma swap makes comma splices in English; Humanizer's
 pattern list (github.com/blader/humanizer) is the checklist for grading
 replies.
