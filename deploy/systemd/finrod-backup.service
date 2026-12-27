@@ -6,5 +6,5 @@ OnFailure=finrod-backup-failed.service
 
 [Service]
 Type=oneshot
-EnvironmentFile=%h/.local/share/finrod/finrod.env
-ExecStart=%h/.local/share/finrod/current/deploy/data-backup
+EnvironmentFile=-%h/.local/share/finrod/finrod-py.env
+ExecStart=%h/finrod-build/deploy/data-backup

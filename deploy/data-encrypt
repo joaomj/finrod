@@ -3,8 +3,7 @@
 # data folder into a gocryptfs folder whose passphrase is in Proton Pass. Paste the token at the prompt; it is not
 # shown. Run again with a renewed token to seal the new one; data already encrypted is left as it is.
 #
-# Needs gocryptfs (sudo apt install gocryptfs), pass-cli, and the finrod.service and finrod-data.service of v0.7.0 or
-# later.
+# Needs gocryptfs (sudo apt install gocryptfs), pass-cli, and the finrod-py.service and finrod-data.service units.
 set -euo pipefail
 
 ROOT=$HOME/.local/share/finrod
@@ -14,8 +13,8 @@ for tool in gocryptfs pass-cli systemd-creds; do
   command -v "$tool" >/dev/null || { echo "$tool is not installed." >&2; exit 1; }
 done
 units=$HOME/.config/systemd/user
-grep -q '^BindsTo=finrod-data.service' "$units/finrod.service" && [[ -f $units/finrod-data.service ]] || {
-  echo "The units do not unlock the data. Copy finrod.service and finrod-data.service from v0.7.0 or later first." >&2
+grep -q 'finrod-data.service' "$units/finrod-py.service" && [[ -f $units/finrod-data.service ]] || {
+  echo "The units do not unlock the data. Copy finrod-py.service and finrod-data.service from deploy/systemd first." >&2
   exit 1
 }
 
@@ -41,7 +40,7 @@ systemctl --user daemon-reload
 
 if [[ ! -d $ROOT/data.crypt ]]; then
   echo "Encrypting $ROOT/data. Finrod stops until it is done."
-  systemctl --user stop finrod.service finrod-data.service
+  systemctl --user stop finrod-py.service tuwunel.service finrod-data.service
   work=$(mktemp -d "/run/user/$(id -u)/finrod-encrypt.XXXXXX")
   # A failed run leaves no staging copy behind, so the next run starts clean.
   trap 'mountpoint -q "$work/mnt" && fusermount3 -u "$work/mnt"; rm -rf "$work" "$ROOT/data.crypt.new"' EXIT
@@ -79,14 +78,14 @@ if [[ ! -d $ROOT/data.crypt ]]; then
 fi
 unset token
 
-if [[ ! -e $ROOT/current ]]; then
-  echo "Encrypted data is set up. No release is installed yet; finrod-update starts Finrod on it."
+if [[ ! -x $HOME/finrod-build/.venv/bin/finrod ]]; then
+  echo "Encrypted data is set up. Install Finrod in ~/finrod-build and start finrod-py.service on it."
   exit 0
 fi
 systemctl --user restart finrod-data.service
-systemctl --user start finrod.service
+systemctl --user start tuwunel.service finrod-py.service
 sleep 5
-systemctl --user is-active -q finrod.service && mountpoint -q "$ROOT/data" ||
-  { echo "Finrod did not start with the encrypted data; see journalctl --user -u finrod-data.service -u finrod.service." >&2; exit 1; }
+systemctl --user is-active -q finrod-py.service && mountpoint -q "$ROOT/data" ||
+  { echo "Finrod did not start with the encrypted data; see journalctl --user -u finrod-data.service -u tuwunel.service -u finrod-py.service." >&2; exit 1; }
 echo "Finrod runs on the encrypted data in $ROOT/data.crypt."
 [[ -d $ROOT/data.plain ]] && echo "The plain copy is in $ROOT/data.plain. Delete it when Finrod answers as before: rm -rf $ROOT/data.plain"

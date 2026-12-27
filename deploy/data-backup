@@ -5,7 +5,7 @@
 set -euo pipefail
 
 ROOT=$HOME/.local/share/finrod
-BUCKET=${FINROD_BACKUP_BUCKET:?Set FINROD_BACKUP_BUCKET in finrod.env to the gs:// bucket for backups.}
+BUCKET=${FINROD_BACKUP_BUCKET:?Set FINROD_BACKUP_BUCKET in finrod-py.env to the gs:// bucket for backups.}
 PASSPHRASE=/run/user/$(id -u)/finrod/passphrase
 
 mountpoint -q "$ROOT/data" && [[ -s $PASSPHRASE ]] ||
@@ -19,10 +19,19 @@ cleanup() {
 trap cleanup EXIT
 
 name=finrod-data-$(date -u +%Y%m%dT%H%M%SZ).tar.gz
-running=$(systemctl --user is-active finrod.service || true)
-[[ $running != active ]] || systemctl --user stop finrod.service
-tar -C "$ROOT" -czf "$work/$name" data.crypt || { [[ $running != active ]] || systemctl --user start finrod.service; exit 1; }
-[[ $running != active ]] || systemctl --user start finrod.service
+# Stop Finrod and the homeserver while packing: both write inside the
+# data folder (transcript SQLite, Tuwunel database), and a copy taken
+# mid-write can be torn.
+finrod_was=$(systemctl --user is-active finrod-py.service || true)
+tuwunel_was=$(systemctl --user is-active tuwunel.service || true)
+restart() {
+  [[ $tuwunel_was != active ]] || systemctl --user start tuwunel.service
+  [[ $finrod_was != active ]] || systemctl --user start finrod-py.service
+}
+[[ $finrod_was != active ]] || systemctl --user stop finrod-py.service
+[[ $tuwunel_was != active ]] || systemctl --user stop tuwunel.service
+tar -C "$ROOT" -czf "$work/$name" data.crypt || { restart; exit 1; }
+restart
 
 gcloud storage cp --no-clobber "$work/$name" "$BUCKET/daily/$name" --quiet
 gcloud storage cp "$BUCKET/daily/$name" "$work/check.tar.gz" --quiet
@@ -35,8 +44,8 @@ gocryptfs -q -ro -passfile "$PASSPHRASE" "$work/restore/data.crypt" "$work/plain
 python3 - "$work/plain" <<'EOF'
 import pathlib, sqlite3, sys
 databases = sorted(pathlib.Path(sys.argv[1]).rglob("*.sqlite"))
-if not any(path.name == "finrod.sqlite" for path in databases):
-    sys.exit("The restored copy has no finrod.sqlite.")
+if not any(path.name == "transcript.sqlite" for path in databases):
+    sys.exit("The restored copy has no transcript.sqlite.")
 for path in databases:
     result = sqlite3.connect(f"{path.as_uri()}?mode=ro&immutable=1", uri=True).execute("PRAGMA integrity_check").fetchall()
     if result != [("ok",)]:

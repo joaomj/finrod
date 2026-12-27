@@ -9,10 +9,10 @@ out of it.
 
 - Work on `master` only. Do not create branches or pull requests. Commit
   each change to `master` and push it.
-- Tag a release at each milestone, when the user asks for one: bump `version` in `package.json` (run
-  `npm install --package-lock-only --ignore-scripts`), add a `CHANGELOG.md`
-  entry, then push the tag `vX.Y.Z`.
-  `release.yml` builds and publishes the release on that tag.
+- Tag a release at each milestone, when the user asks for one: bump `version`
+  in `pyproject.toml`, add a `CHANGELOG.md` entry, then push the tag `vX.Y.Z`.
+  There is no release-build workflow; deploying a release is copying the
+  tree to the server's `~/finrod-build` (see `docs/OPERATIONS.md`).
 - Never commit `PLAN-*.md`. Do not use `git add -A`; name the paths.
 
 ## Documentation
@@ -25,18 +25,11 @@ out of it.
 
 ## Checks
 
-- Run checks and tests on the server: `scripts/server-test.sh` syncs this
-  working tree to `~/finrod-dev` and runs `npm test` there;
-  `scripts/server-test.sh test/server.test.ts` runs only that file. The
-  tests use their own ports and temporary data, not the running Finrod.
-- `FINROD_LIVE=1 scripts/server-test.sh test/live.test.ts` runs the memory
-  tests on the real Claude models through the server's Claude Code login.
-  They use subscription quota, so run them when a change affects how the
-  models use memory; otherwise they are skipped.
-- `npm test` runs the type check, the build, and the tests in `test/`.
+- `python -m pytest -q` runs the behavior tests in `tests/` (a scripted
+  model and fakes; no network, ports, or real data). CI runs the same.
+- `tests/smoke_e2e.py` is a manual, env-gated smoke test against a real
+  Tuwunel homeserver.
 - Each new test must fail on the old code. Show that it does.
-- `test/gateway.test.ts` starts its own Synapse in Podman, so `npm test`
-  needs Podman and pulls `matrixdotorg/synapse` on the first run.
 
 ## Server (mini PC)
 
@@ -44,10 +37,12 @@ out of it.
   `/home/joao`. For interactive scripts, give the user
   `tailscale ssh -t joao@minipc-linux /home/joao/<full path>`. A `~` typed
   on the laptop expands to the laptop's home folder.
-- The server runs released builds only, from `~/.local/share/finrod/current`.
-  `finrod-update` installs them, and its timer runs it every day.
-- User services: `finrod-data` (the gocryptfs mount), `finrod` (it needs
-  `finrod-data`), `finrod-gateway`, `finrod-update.timer`.
+- The server runs the Python Finrod from `~/finrod-build` (a copy of this
+  repository). Deploying is copying the tree there and restarting
+  `finrod-py`; there is no release updater.
+- User services: `finrod-data` (the gocryptfs mount Finrod and Tuwunel
+  store data on), `tuwunel` (the Matrix server), `finrod-py` (Finrod).
+  Restarting `finrod-data` means stopping `finrod-py` and `tuwunel` first.
 - All data is in `data.crypt`, mounted at `data/`. The passphrase is in
   Proton Pass. The server reads it with the
   agent token `finrod-minipc` (sealed in `pass-token.cred`). The agent token
@@ -84,9 +79,9 @@ items, and only the item it has access to.
 | Item | Field | Used for | Read by |
 |---|---|---|---|
 | `finrod-joao-encryption-key` | Custom item, field `secret key` | Passphrase of `data.crypt` (gocryptfs) | `finrod-data-unlock` on the server, at each start of `finrod-data.service` |
-| `finrod-llm-key` | SSH key item, field `private key` | OpenRouter API key | Laptop tests with a live model only; read it with `pass-cli` into `OPENROUTER_API_KEY`, without printing it |
+| `finrod-llm-key` | field `api-key` | OpenCode Go API key | `finrod-data-unlock` on the server, at each start of `finrod-data.service` (written to the runtime folder as `OPENCODE_GO_API_KEY`) |
 | `imladris-token-finrod` | Custom item, fields `password`, `library`, and `URL` | Finrod's Imladris token, its read-only `finrod-library` token, and Imladris's MCP endpoint | `finrod-data-unlock` on the server, at each start of `finrod-data.service` |
-| `exa mcp key` | custom fields `API Key`, `Secret`, `Expiry Date`, `Permissions` | Exa API key | Not used: research uses Exa's keyless free tier (`server/research.ts`) |
+| `exa mcp key` | custom fields `API Key`, `Secret`, `Expiry Date`, `Permissions` | Exa API key | Not used: research uses Exa's keyless free tier (`finrod/tools.py`) |
 
 The agent token `finrod-minipc` is a viewer of `finrod-joao-encryption-key`,
 `finrod-llm-key`, and `imladris-token-finrod` only, and expires one year after 2026-11-08. It sees each item through an item share, not through the vault,
@@ -99,14 +94,14 @@ These are in `~/.local/share/finrod/` on the mini PC, not in Proton Pass:
 
 - `pass-token.cred`: the agent token, sealed to the server's TPM with
   `systemd-creds`.
-- `finrod.env`: `OPENROUTER_API_KEY`, `FINROD_GATEWAY_TOKEN` (the bearer
-  token for `/api/*`), `FINROD_TRANSCRIBE_COMMAND`.
+- `finrod-py.env`: Finrod's settings (`FINROD_MODEL`, endpoint, users,
+  whisper binary paths). No keys: the model and Imladris keys are read
+  from Proton Pass at start into the runtime folder.
 - `canary` and `canary-manage.json`: the canary tokens that `FINROD_CANARY_FILE`
-  in `finrod.env` names, and their management links on canarytokens.org.
+  in `finrod-py.env` names, and their management links on canarytokens.org.
   Never print the tokens: an agent's model provider would see them, and a
   leak there would look like a leak from Finrod.
-- `gateway.env` and `gateway/login.json`: the gateway's Matrix login and
-  device keys.
+- `data/matrix-state.json`: the Matrix bot's login token and sync position.
 
 ## Privacy
 
@@ -115,7 +110,9 @@ These are in `~/.local/share/finrod/` on the mini PC, not in Proton Pass:
 
 ## Voice
 
-- The transcription model runs on the mini PC (`deploy/stt/`).
+- Transcription runs on the mini PC: `ffmpeg` decodes a note and a pinned
+  `whisper-cli` binary (small q8_0 model) transcribes it as a subprocess
+  per note (`finrod/voice.py`; binary and model paths are settings).
 
 ## UI testing
 
@@ -126,8 +123,8 @@ These are in `~/.local/share/finrod/` on the mini PC, not in Proton Pass:
 
 - Keep each prompt in its own file in a separate folder. Never put a prompt
   in the application code.
-- Do not use prompts to enforce rules or workflows. Use the native tools of
-  Pi (pi-durable): hooks, extensions, and nudges.
+- Do not use prompts to enforce rules or workflows. Enforce them in code
+  (admission gates, egress checks, quarantine in `finrod/`).
 
 ## Research
 
