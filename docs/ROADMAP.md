@@ -14,7 +14,7 @@ Remove AI quirks from its replies, such as em dashes and awkward,
 translated-sounding Brazilian Portuguese.
 
 Done: an English persona with example replies in
-`server/prompts/finrod.md`, and dashes removed in code. Next: tune it on
+`finrod/prompts/finrod.md`, and dashes removed in code. Next: tune it on
 DeepSeek, the chat model, then write the Brazilian Portuguese examples.
 Open: the dash-to-comma swap makes comma splices in English; Humanizer's
 pattern list (github.com/blader/humanizer) is the checklist for grading
@@ -34,28 +34,28 @@ request, instead of loading them into the prompt.
 
 Done: Imladris, the user's store of what they said and read, is that
 server. Finrod copies its messages there and reads them back with the
-`memory` tool, reminded beside each message to look (`server/memory.ts`).
+`memory` tool, reminded beside each message to look (`finrod/memory_mcp.py`, `finrod/core.py`).
 Its own search index and wiki are gone. Next: run the memory evaluation
 through Imladris and compare its recall with the wiki's.
 
 ### Long voice notes
 
 Test a voice note of several minutes against the 5-minute transcription
-timeout (`TRANSCRIBE_TIMEOUT_MS` in `server/voice.ts`). Only short notes
+timeout (`FINROD_TRANSCRIBE_TIMEOUT_MS` in `finrod/config.py`, default 300 seconds). Only short notes
 have been tested.
 
 ## Medium term
 
 ### Scanned PDFs
 
-Finrod reads the text of a PDF, so a scan has nothing to read. Two ways
-to read scans: send the PDF to the model as a document, which needs a
-document block in pi-ai, or send its pages as
-images, which costs more tokens.
+Finrod sends a PDF natively to a model that reads PDFs, and the current
+model does not, so PDFs are refused at admission today. With a PDF-capable
+model a scan is readable as-is; the alternative, sending its pages as
+images, costs more tokens.
 
 ### Image generation
 
-Generate images on request with an OpenRouter image model, and send them
+Generate images on request with an image model from the configured provider, and send them
 back as Element images. Choose the model by measured quality and cost.
 
 ### Second user
@@ -96,15 +96,16 @@ max tokens, or it returns silence.
 ## Ongoing: rules in code, not in the prompt
 
 Models do not follow prompt rules reliably. Each rule in
-`server/prompts/finrod.md` should move to code when code can enforce
-it. pi-durable has the hooks for this (`beforeRequest`, `onYield`,
-`beforeTool`, `afterTool` in `harness/types.d.ts`).
+`finrod/prompts/finrod.md` should move to code when code can enforce
+it. In the Python core these are ordinary code points: admission in
+`finrod/files.py`, delivery transforms in `finrod/delivery.py`, and the
+run loop in `finrod/core.py` where a post-answer check could nudge a rewrite.
 
 | Prompt rule | Enforcement in code | State |
 | --- | --- | --- |
 | Cite sources as links | The server attaches sources from the search results; delete the rule | Next |
 | Avoid wide tables on a phone | The server turns tables into lists before it sends to Element | Next |
-| Search for current facts instead of answering from memory | `onYield`: if the answer used no tool and a cheap classifier says it needs fresh data, nudge the model to search | Only if seen in real use; one extra call per answer |
-| No filler and no closing offers | `onYield`: a cheap classifier flags them and a nudge asks for a rewrite | Only if seen in real use; one extra call when triggered |
+| Search for current facts instead of answering from memory | after the run: if the answer used no tool and a cheap classifier says it needs fresh data, nudge the model to search | Only if seen in real use; one extra call per answer |
+| No filler and no closing offers | after the run: a cheap classifier flags them and a nudge asks for a rewrite | Only if seen in real use; one extra call when triggered |
 | No em or en dashes | The server turns them into commas and hyphens outside code; the prompt rule stays so the model writes sentences that need neither | Done |
 | Read words in their everyday sense ("tempo" means weather) | None found; stays in the prompt | Prompt only |

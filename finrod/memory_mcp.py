@@ -1,5 +1,4 @@
-"""MCP connections (Imladris memory/library, Exa research), ported from
-server/mcp.ts, server/research.ts and tools.ts's passthrough — with
+"""MCP connections (Imladris memory/library, Exa research) with
 persistent clients instead of a fresh connection per call.
 Tool discovery stays generic: Finrod asks `tools/list`, exposes the
 read tools itself under `memory_`/`library_` names it owns, and finds

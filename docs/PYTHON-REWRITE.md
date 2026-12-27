@@ -1,10 +1,13 @@
 # Python rewrite plan
 
-Status: **Step 0 done, deployment spike done; voice and vertical-slice spikes
-pending.** Agreed after the pi 1.10 migration was scoped
-and the pi-* stack was judged overkill for a chatbot with tools. This document
-is the plan to return to; it supersedes the pi 1.10 migration for the Finrod
-core. Spike findings are recorded under "Spike findings" below.
+Status: **Complete.** Steps 0-4 were executed in the 2026-12-24 cutover
+window (see "Step 4" below, including the reboot gate), and Step 5
+(decommission and document) landed with the removal of the pi-based
+TypeScript Finrod from the repository and the server. The Python Finrod
+in `finrod/` is the production Finrod; this document is kept as the record
+of the plan and the spike findings behind it. It supersedes the pi 1.10
+migration, which was scoped and rejected: the pi-* stack was judged
+overkill for a chatbot with tools.
 
 ## Why
 

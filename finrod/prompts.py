@@ -1,4 +1,4 @@
-"""Prompt texts and the canary, ported from server/prompts and server/canary.ts."""
+"""Prompt texts and the canary."""
 import dataclasses
 import json
 import pathlib

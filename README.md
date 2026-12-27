@@ -12,11 +12,12 @@ the assistant belongs to a vendor.
 
 ## What it does
 
-- Answers text messages and voice notes in an encrypted direct chat in
-  Element. Voice notes are transcribed on the server.
-- Reads the images, PDF files, and text files you send, with your caption.
-  The text of a PDF is read on the server; a scanned PDF without text cannot
-  be read yet. Files are not kept in memory: only your caption is.
+- Answers text messages and voice notes in a direct chat in Element.
+  Voice notes are transcribed on the server.
+- Reads the images and text files you send, with your caption, and PDF
+  files when the configured model reads PDFs natively (the current model
+  does not, so it refuses a PDF instead of guessing). Files are not kept
+  in memory beyond the exchange's context: only your caption is.
 - Web research through Exa's free tier.
 - Keeps the conversation the model reads to 150,000 tokens. Older messages
   leave it, and Finrod looks them up when it needs them.
@@ -33,28 +34,32 @@ the assistant belongs to a vendor.
 
 ## Setup
 
-You need a Linux home server on your tailnet with Node 22.19 or later and
-Podman, the Matrix server from `deploy/matrix-install.sh`, and an OpenRouter
-API key with zero data retention set in the OpenRouter account. The steps are
+You need a Linux home server on your tailnet with Python 3.12 or later,
+`uv`, `gocryptfs`, `ffmpeg`, and a `whisper-cli` binary for voice notes;
+the Tuwunel Matrix server from [Operations](docs/OPERATIONS.md#matrix-server);
+and an OpenCode Go API key. The steps are
 in [Operations](docs/OPERATIONS.md#first-install).
 
 To work on Finrod locally:
 
 ```sh
-npm ci
-npm test
+uv sync
+uv run pytest -q
 ```
 
 ## Privacy boundaries
 
 Finrod and the Matrix server have no public address; only tailnet devices
-reach them, and Tailscale encrypts that traffic. Messages between Element and
-the bot are end-to-end encrypted. Chats stay on the server, and what you
-write or say never reaches a system log. Model requests go through OpenRouter
-to zero-data-retention providers only: the provider receives the context of
-each request but does not keep it. Exa receives research queries and the URLs
+reach them, and Tailscale encrypts that traffic. Rooms are plaintext — no
+end-to-end encryption — but the Matrix server binds to loopback behind
+Tailscale Serve, federation and registration are off, and its database
+sits inside the encrypted volume (below), so room content is plaintext
+only to anything already on the unlocked server. Chats stay on the server,
+and what you write or say never reaches a system log. Model requests go to
+the configured provider (OpenCode Go by default): the provider receives the
+context of each request. Exa receives research queries and the URLs
 Finrod reads. iPhone notifications pass through matrix.org and Apple with
-event IDs only. Chats and notes are encrypted on the server's disk, with a passphrase that
+event IDs only (Element X registers an event-ID-only pusher). Chats and notes are encrypted on the server's disk, with a passphrase that
 the server reads from Proton Pass at each start and never stores.
 
 ## Why Finrod?

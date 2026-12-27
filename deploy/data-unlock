@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # finrod-data.service runs this before Finrod starts. It reads the data passphrase, the OpenCode Go key, and Finrod's
 # Imladris address and two tokens from Proton Pass with the service's agent token, and mounts the encrypted data folder.
-# The key and Imladris settings stay for finrod.service, and the passphrase for the backup's restore check, in the
+# The key and Imladris settings stay for finrod-py.service, and the passphrase for the backup's restore check, in the
 # service's runtime folder, which is in memory and is deleted when the service stops. None is ever written to disk.
 set -euo pipefail
 

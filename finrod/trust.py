@@ -1,4 +1,4 @@
-"""Trust boundaries, ported from server/trust.ts.
+"""Trust boundaries.
 
 Only `clock` and `memory_` tools return text the user or Finrod wrote;
 every other tool is untrusted until classified here. Addresses a model

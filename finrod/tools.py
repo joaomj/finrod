@@ -1,6 +1,5 @@
 """Finrod's own tools (clock, web search/fetch) and the per-exchange
-egress/trust state, ported from server/tools.ts, server/research.ts
-and server/clock.ts. Memory tools are built in memory_mcp's image by
+egress/trust state. Memory tools are built in memory_mcp's image by
 core.py; this module owns the state they all share."""
 import logging
 import re

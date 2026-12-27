@@ -4,6 +4,10 @@ This file records user-facing changes.
 
 ## [Unreleased]
 
+### Removed
+
+- The old pi-based Finrod is gone. The Node gateway and core, the npm build and release archive, the daily release updater, the Synapse/MAS installer, and the speech-to-text container setup are deleted from the repository and the server. The Python Finrod that has run since the 24 December cutover is the only Finrod; deploys are copying its tree to the server and restarting it, and the daily backup now stops `finrod-py` and Tuwunel (not the deleted `finrod.service`) while packing.
+
 ### Changed
 
 - Finrod chats on OpenCode Go with DeepSeek V4.1 Flash 1214 (`deepseek-v4.1-flash`) at low reasoning effort, instead of OpenRouter with Gemini Helium. Model, endpoint (`FINROD_MODEL_BASE_URL`), and effort (`FINROD_REASONING_EFFORT`) are settings, not code. The key comes from the `api-key` field of the Proton Pass item `finrod-llm-key` as `OPENCODE_GO_API_KEY`. The model reads images but no PDFs, so a PDF attachment is refused instead of answered.

@@ -1,27 +1,7 @@
 version: 2
 updates:
-  - package-ecosystem: "npm"
-    directory: "/"
-    schedule:
-      interval: "weekly"
-      day: "monday"
-    open-pull-requests-limit: 5
-    groups:
-      # pi SDK minors have shipped API breaks; give them their own PRs for review.
-      pi-sdk:
-        patterns:
-          - "@earendil-works/*"
-        update-types:
-          - "minor"
-          - "patch"
-      minor-and-patch:
-        patterns:
-          - "*"
-        update-types:
-          - "minor"
-          - "patch"
   - package-ecosystem: "pip"
-    directory: "/deploy/stt"
+    directory: "/"
     schedule:
       interval: "weekly"
       day: "monday"

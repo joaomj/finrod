@@ -1,4 +1,4 @@
-"""File admission, ported from server/files.ts (image fit): PDFs are
+"""File admission (image fit): PDFs are
 passed to the model natively when it can read them (no local text
 extraction), and admission refuses what the configured model cannot
 read, before anything is committed."""
