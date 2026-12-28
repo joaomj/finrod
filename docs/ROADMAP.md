@@ -17,9 +17,10 @@ Brazilian Portuguese.
 Done: an English persona with example replies in
 `finrod/prompts/finrod.md`, tuned toward that fatherly manner (a
 concern raised once, plainly owned as Finrod's own view, then the
-person's decision respected), and dashes removed in code. Next: tune
-it on DeepSeek, the chat model, then write the Brazilian Portuguese
-examples.
+person's decision respected), grounded in Alfred's extracted lines
+from the Nolan screenplays (`docs/batman-scripts/alfred-lines.csv`),
+and dashes removed in code. Next: tune it on DeepSeek, the chat model,
+then write the Brazilian Portuguese examples.
 Open: the dash-to-comma swap makes comma splices in English; Humanizer's
 pattern list (github.com/blader/humanizer) is the checklist for grading
 replies.
