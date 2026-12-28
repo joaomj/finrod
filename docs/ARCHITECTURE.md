@@ -197,6 +197,17 @@ check this.
   instead of the whole `search_items`/`get_item`/`get_thread`/
   `list_items` family; an older server keeps the previous exposure.
 
+  **Note (2026-12-28, future work):** Finrod should need only **one**
+  Imladris access token, not two (`finrod` trusted + `finrod-library`
+  all). Retrieval is a single `recall` tool whose scope is a parameter
+  (`saved_only`: the owner's own rows vs saved material), not a pair of
+  connections and prefixed tool names. What must not be lost in that
+  simplification: trust follows the scope, not the tool name — answers
+  grounded in saved (`author='other'`) material taint and quarantine
+  exactly as `library_` results do today, and the canary/egress
+  guardrails stay in Finrod. (The local-llm harness v6 emulates this
+  end state; see `harness/suite/v6/README.md` there.)
+
 ## Text by others
 
 A web page, a search result, or an answer by ChatGPT can hide instructions
