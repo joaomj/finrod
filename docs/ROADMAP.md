@@ -58,6 +58,34 @@ model does not, so PDFs are refused at admission today. With a PDF-capable
 model a scan is readable as-is; the alternative, sending its pages as
 images, costs more tokens.
 
+Checked against OpenCode Go's live model list (2026-12-28): its only
+route to DeepSeek V4.1 Flash accepts text and images, no PDFs. DeepSeek
+reads PDFs only through its separate Files API (upload, parse, then
+reference by file ID), which the OpenCode Go chat endpoint does not
+expose. The chat models OpenCode Go lists with native PDF input are
+`gpt-5.6-luna`, `gpt-6-luna`, `claude-haiku-5-5`, `gemini-4-argon`,
+`glm-5.4`, `muse-ember-1.1`, `subq-savant-1.4`, and `subq-savant-1.5`
+(`gemini-decision-1/2` also list PDF but are decision models, not chat).
+Recheck the list before acting: it changes without notice.
+
+Privacy, from the same list and OpenCode Go's privacy page: the current
+DeepSeek model is zero-retention (0 days, agreement through
+2026-12-31). Of the PDF-capable models, only `glm-5.4` is
+zero-retention. `muse-ember-1.1` and `gpt-6-luna` do not train on
+requests but retain data about 30 days (Muse Ember prompts/answers;
+GPT-6 Luna abuse-monitoring logs). Both SubQ Savant models are likewise
+no-training, no zero-retention, with Savant 1.5's retention period
+undescribed. `muse-ember-1.1` and `gpt-6-luna` are the leading
+candidates if a remote PDF-capable model is adopted: both are cheap
+(as listed, $0.07/$0.35 and $0.10/$0.50 per million input/output tokens)
+and accept the default reasoning effort; neither has been measured as
+Finrod yet.
+
+Decision postponed: no model replacement until the local model below is
+evaluated for everyday use. If local quality and speed suffice, PDFs
+would be handled on the home server (native local input or pages as
+images) and the remote switch may never be needed.
+
 ### Image generation
 
 Generate images on request with an image model from the configured provider, and send them
