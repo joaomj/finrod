@@ -11,7 +11,7 @@ from pydantic_ai import RunContext, Tool
 from pydantic_ai.exceptions import ModelRetry
 
 from .prompts import Canary, carries_canary
-from .trust import FETCH_BUDGET, links, no_egress_tool, place
+from .trust import FETCH_BUDGET, links, place
 
 logger = logging.getLogger("finrod.tools")
 
@@ -53,11 +53,12 @@ class ResearchCaller(Protocol):
     async def call_tool(self, name: str, args: dict) -> tuple[str, dict | None]: ...
 
 
-def egress_before(state: ExchangeState, tool_name: str) -> set[str]:
-    before = set(state.seen_places)
-    if not no_egress_tool(tool_name):
-        before |= state.written_places
-    return before
+def egress_before(state: ExchangeState) -> set[str]:
+    # Only addresses Finrod saw (from the user or a web result) may be
+    # opened. Addresses the model wrote itself never authorise a fetch:
+    # web_fetch records them via wrote() before this check, so counting
+    # written_places here would let any invented address through.
+    return set(state.seen_places)
 
 
 def sources_from(text: str) -> list[dict]:
@@ -138,7 +139,7 @@ def build_web_tools(caller: ResearchCaller | None, canary: Canary | None) -> lis
         if carries_canary(args, canary):
             logger.warning("step=web_fetch refusal=canary")
             raise ModelRetry(CANARY_REFUSAL)
-        before = egress_before(ctx.deps, "web_fetch")
+        before = egress_before(ctx.deps)
         unopened = [u for u in urls if place(u) not in before]
         if unopened or ctx.deps.fetch_count + len(urls) > FETCH_BUDGET:
             logger.warning("step=web_fetch refusal=egress")

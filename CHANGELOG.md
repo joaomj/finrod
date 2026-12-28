@@ -4,6 +4,11 @@ This file records user-facing changes.
 
 ## [Unreleased]
 
+### Fixed
+
+- Stranger text can no longer steer Finrod to open an invented web address: it now opens only addresses you sent or a web search returned, as promised, instead of any address the model itself wrote.
+- Web answers now show their sources again: the collected source links are attached even though a web answer is marked as written by someone else, instead of being silently dropped.
+
 ### Removed
 
 - The old pi-based Finrod is gone. The Node gateway and core, the npm build and release archive, the daily release updater, the Synapse/MAS installer, and the speech-to-text container setup are deleted from the repository and the server. The Python Finrod that has run since the 24 December cutover is the only Finrod; deploys are copying its tree to the server and restarting it, and the daily backup now stops `finrod-py` and Tuwunel (not the deleted `finrod.service`) while packing.

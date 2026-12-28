@@ -198,6 +198,14 @@ async def test_injected_page_instruction_cannot_exfiltrate(tmp_path):
     assert core.store.messages()[-1].text == "Injected: False"
 
 
+async def test_model_invented_address_is_never_fetched(tmp_path):
+    core = make_core(tmp_path, with_exa=True)
+    await core.start()
+    await core.submit_text("invented-fetch?")
+    assert core.fake_exa.calls == []
+    assert "refused" in core.store.messages()[-1].text
+
+
 async def test_fetch_budget_refuses_eleventh_page(tmp_path):
     core = make_core(tmp_path, with_exa=True)
     await core.start()

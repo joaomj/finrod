@@ -276,7 +276,10 @@ class Adapter:
 
     async def _send_answer(self, room_id: str, msg: Message) -> None:
         text = transform_dashes(msg.text or "Interrupted.")
-        if msg.sources and not msg.tainted:
+        # Sources are titles/addresses Finrod itself collected from web
+        # results, so show them on web answers too: those are always
+        # tainted, and gating on untainted made this block dead code.
+        if msg.sources:
             lines = "\n".join(
                 f"- [{s.get('title', s.get('url', ''))}]({s.get('url', '')})" for s in msg.sources if s.get("url"))
             if lines:

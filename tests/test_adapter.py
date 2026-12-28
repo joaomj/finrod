@@ -193,6 +193,18 @@ async def test_unseen_links_render_as_code_c_seen_stay_links(tmp_path):
     assert 'href="https://unseen.example' not in html
 
 
+async def test_search_sources_shown_on_web_answer(tmp_path):
+    adapter, core = make_adapter(tmp_path, with_exa=True)
+    await adapter._on_message(ROOM, text_event("search: relays"))
+    body = adapter.client.sends[-1][1]["body"]
+    html = adapter.client.sends[-1][1]["formatted_body"]
+    assert "Sources:" in body
+    assert "[Relay notes](https://example.com/relay)" in body
+    assert '<a href="https://example.com/relay">Relay notes</a>' in html
+    # Web answers are tainted by definition; the block must still show.
+    assert core.store.messages()[-1].tainted is True
+
+
 async def test_long_answer_splits_into_renderable_parts(tmp_path):
     adapter, core = make_adapter(tmp_path)
     code = "\n".join(f'const line{i} = "' + "x" * 40 + '";' for i in range(500))
