@@ -8,6 +8,7 @@ import pytest
 
 from finrod.files import FileRefused
 from finrod.prompts import canary_of
+from finrod.tools import trim_search_text
 from finrod.voice import VoiceRefused
 from tests.conftest import make_config, make_core
 from tests.fake_model import FakeModel
@@ -249,6 +250,30 @@ async def test_discovery_retries_after_outage_at_start(tmp_path):
     finally:
         coremod.DISCOVERY_RETRY_S = orig
     assert "memory_search_items" in core.store.messages()[-1].text
+
+
+def test_trim_search_text_dedupes_and_caps() -> None:
+    dump = "\n".join([
+        "Title: One", "URL: https://example.com/a", "x" * 4000,
+        "Title: One again", "URL: https://example.com/a", "duplicate",
+        "Title: Two", "URL: https://example.com/b", "short body",
+    ])
+    trimmed = trim_search_text(dump)
+    assert trimmed.count("https://example.com/a") == 1
+    assert "short body" in trimmed
+    assert len(trimmed) <= 8_200
+    assert trim_search_text("plain " * 4000) == ("plain " * 4000)[:8_000]
+
+
+async def test_recall_replaces_memory_tool_family_when_advertised(tmp_path):
+    core = make_core(tmp_path, with_memory=True)
+    core.fake_memory.advertise_recall = True
+    await core.start()
+    await core.submit_text("tools?")
+    shown = core.store.messages()[-1].text
+    assert "memory_recall" in shown
+    assert "memory_search_items" not in shown
+    assert "memory_get_item" not in shown
 
 
 async def test_unseen_links_and_sources_recorded(tmp_path):

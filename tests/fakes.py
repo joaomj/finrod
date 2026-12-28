@@ -25,6 +25,11 @@ IMLADRIS_TOOLS = [
               "label": {"type": "string"}, "text_pending": {"type": "boolean"}, "limit": {"type": "integer"},
               "cursor": {"type": "string"}}},
              {"readOnlyHint": True, "openWorldHint": False}),
+    ToolInfo("recall", "Recall from the second brain in one call.",
+             {"type": "object", "properties": {"query": {"type": "string"},
+              "saved_only": {"type": "boolean"}, "limit": {"type": "integer"}},
+              "required": ["query"]},
+             {"readOnlyHint": True, "openWorldHint": False}),
     ToolInfo("append", "Add items.",
              {"type": "object", "properties": {"items": {"type": "array"}}, "required": ["items"]},
              {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False}),
@@ -39,6 +44,7 @@ class FakeImladris:
         self.store = store if store is not None else []
         self.calls: list[tuple[str, dict]] = []
         self.down = False
+        self.advertise_recall = False
 
     async def close(self) -> None:
         pass
@@ -46,7 +52,9 @@ class FakeImladris:
     async def list_tools(self) -> list[ToolInfo]:
         if self.down:
             raise McpUnavailable(f"{self.label}: listing tools")
-        return list(IMLADRIS_TOOLS)
+        if self.advertise_recall:
+            return [t for t in IMLADRIS_TOOLS if t.name in ("recall", "append")]
+        return [t for t in IMLADRIS_TOOLS if t.name != "recall"]
 
     def _visible(self):
         indexed = list(enumerate(self.store, start=1))
@@ -73,6 +81,13 @@ class FakeImladris:
             result = {"added": len(fresh), "skipped": len(items) - len(fresh)}
             return str(result), result
         visible = self._visible()
+        if name == "recall":
+            terms = [t for t in str(args.get("query", "")).lower().replace("-", " ").split() if t]
+            hits = [(i, it) for i, it in visible
+                    if (not args.get("saved_only") or it.get("author") == "other")
+                    and any(t in f"{it.get('title') or ''} {it['text']}".lower() for t in terms)]
+            text = "\n".join(self._line(i, it) for i, it in hits) or "No matches in your read scope."
+            return text, {"items": [it for _, it in hits]}
         if name == "search_items":
             terms = [t for t in str(args.get("query", "")).lower().replace("-", " ").split() if t]
             hits = [(i, it) for i, it in visible

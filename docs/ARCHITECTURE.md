@@ -185,10 +185,17 @@ check this.
   `https://mcp.exa.ai/mcp?tools=web_search_exa,web_fetch_exa` over a
   persistent connection, wrapped by Finrod's own `web_search`/`web_fetch`
   tools so the egress checks stay in Finrod. A free-tier limit message
-  counts as a failed tool call.
+  counts as a failed tool call. The wrappers keep tool use dumb for small
+  models: `web_search(query)` takes one input (the Exa-side objective and
+  result count are filled in inside, and the dump is trimmed to a few
+  deduplicated page blocks before the model sees it), and `web_fetch(url)`
+  opens one address at a time.
 - The agent has no shell and no file access. The `memory_*` and
   `library_*` tools only read, and only tools the MCP server marks
-  read-only are exposed to the model.
+  read-only are exposed to the model. When Imladris advertises its
+  one-call `recall` tool, Finrod exposes only that per connection
+  instead of the whole `search_items`/`get_item`/`get_thread`/
+  `list_items` family; an older server keeps the previous exposure.
 
 ## Text by others
 

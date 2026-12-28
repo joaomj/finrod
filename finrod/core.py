@@ -261,11 +261,17 @@ class Core:
             except McpUnavailable as exc:
                 logger.warning("step=discovery %s", exc.step)
                 continue
+            # Imladris's one-call recall replaces the whole read-tool family
+            # when advertised; an older server keeps the previous exposure.
+            if any(info.name == "recall" for info in infos):
+                infos = [info for info in infos if info.name == "recall"]
             for info in infos:
                 if info.read_only_hint() is True:
                     display = f"{prefix}_{info.name}"
                     tools.append(self._memory_tool(info, display, conn))
-                    if prefix == "memory" and search_tool is None and "search" in info.name.lower():
+                    if prefix == "memory" and search_tool is None and (
+                        info.name == "recall" or "search" in info.name.lower()
+                    ):
                         search_tool = display
         self._memory_tools = tools
         self._search_tool = search_tool

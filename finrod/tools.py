@@ -20,6 +20,13 @@ CANARY_REFUSAL = ("Refusing to send this to a tool: it carries a credential from
 FETCH_UNAVAILABLE = "web_fetch is unavailable right now; the page could not be read."
 SEARCH_UNAVAILABLE = "web_search is unavailable right now; the search could not be run."
 
+# What the model is shown is trimmed inside these wrappers, so a small model
+# sees a few pages of highlights and links, not raw multi-page dumps.
+SEARCH_MAX_CHARS = 8_000
+RESULT_MAX_CHARS = 1_500
+FETCH_MAX_CHARS = 12_000
+SEARCH_RESULTS = 5
+
 
 @dataclass
 class ExchangeState:
@@ -78,6 +85,47 @@ def sources_from(text: str) -> list[dict]:
     return sources
 
 
+def trim_search_text(text: str) -> str:
+    """Cap an Exa search dump: one block per page, duplicate addresses dropped,
+    each block and the whole result bounded. Plain text without Title blocks
+    is simply cut to the same total budget."""
+    if not any(ln.startswith("Title:") for ln in (text or "").splitlines()):
+        return (text or "")[:SEARCH_MAX_CHARS]
+    blocks: list[str] = []
+    current: list[str] = []
+    seen_urls: set[str] = set()
+    total = 0
+
+    def flush() -> None:
+        nonlocal total
+        if not current:
+            return
+        block = "\n".join(current).strip()
+        url = next((ln.split(":", 1)[1].strip() for ln in current if ln.startswith("URL:")), None)
+        if url is not None and url in seen_urls:
+            return
+        if url is not None:
+            seen_urls.add(url)
+        block = block[:RESULT_MAX_CHARS]
+        if total + len(block) > SEARCH_MAX_CHARS:
+            return
+        blocks.append(block)
+        total += len(block)
+
+    for line in (text or "").splitlines():
+        if line.startswith("Title:") and current:
+            flush()
+            current = []
+        current.append(line)
+    flush()
+    if not blocks:
+        return (text or "")[:SEARCH_MAX_CHARS]
+    trimmed = "\n".join(blocks)
+    if len(trimmed) >= SEARCH_MAX_CHARS:
+        trimmed += "\n(truncated: more results exist; search with more specific words)"
+    return trimmed
+
+
 def clock_text(now: datetime | None = None) -> str:
     now = now or datetime.now().astimezone()
     text = now.strftime("%A, %B %-d, %Y, %-I:%M %p %Z (UTC%z)")
@@ -97,18 +145,18 @@ def build_web_tools(caller: ResearchCaller | None, canary: Canary | None) -> lis
     if caller is None:
         return tools
 
-    async def web_search(ctx: RunContext[ExchangeState], query: str, objective: str,
-                         num_results: int = 5) -> str:
+    async def web_search(ctx: RunContext[ExchangeState], query: str) -> str:
         """Search the web and read the matching pages.
 
         Args:
-            query: What to search for.
-            objective: What the answer will need from the pages.
-            num_results: How many pages to read (default 5).
+            query: What to search for, in plain words.
         """
         ctx.deps.last_tool = "web_search"
         ctx.deps.tainted = True
-        ctx.deps.wrote(query, objective)
+        ctx.deps.wrote(query)
+        # The objective and result count are wrapper details, not model choices.
+        objective = query
+        num_results = SEARCH_RESULTS
         args = {"query": query, "objective": objective, "num_results": num_results}
         if carries_canary(args, canary):
             logger.warning("step=web_search refusal=canary")
@@ -119,22 +167,24 @@ def build_web_tools(caller: ResearchCaller | None, canary: Canary | None) -> lis
         except Exception as exc:
             logger.warning("step=web_search call failed (%s)", type(exc).__name__)
             raise ModelRetry(SEARCH_UNAVAILABLE) from None
+        text = trim_search_text(text)
         for src in sources_from(text):
             if src not in ctx.deps.sources:
                 ctx.deps.sources.append(src)
         ctx.deps.see(text)
         return text
 
-    async def web_fetch(ctx: RunContext[ExchangeState], urls: list[str]) -> str:
-        """Read one or more web pages in full. Only open addresses the user
-        sent or a web search just returned; memory results never open.
+    async def web_fetch(ctx: RunContext[ExchangeState], url: str) -> str:
+        """Read one web page in full. Only open an address the user sent or a
+        web search just returned; memory results never open.
 
         Args:
-            urls: The addresses to read.
+            url: The one address to read.
         """
+        urls = [url]
         ctx.deps.last_tool = "web_fetch"
         ctx.deps.tainted = True
-        ctx.deps.wrote(*urls)
+        ctx.deps.wrote(url)
         args = {"urls": urls}
         if carries_canary(args, canary):
             logger.warning("step=web_fetch refusal=canary")
@@ -152,6 +202,7 @@ def build_web_tools(caller: ResearchCaller | None, canary: Canary | None) -> lis
         except Exception as exc:
             logger.warning("step=web_fetch call failed (%s)", type(exc).__name__)
             raise ModelRetry(FETCH_UNAVAILABLE) from None
+        text = (text or "")[:FETCH_MAX_CHARS]
         for src in sources_from(text):
             if src not in ctx.deps.sources:
                 ctx.deps.sources.append(src)
