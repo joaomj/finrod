@@ -37,7 +37,7 @@ settings file.
 | Setting | Required | Default | Meaning |
 | --- | --- | --- | --- |
 | `OPENCODE_GO_API_KEY` | Yes, to chat | None | OpenCode Go API key. On the server, the `api-key` field of the Proton Pass item `finrod-llm-key`; leave it out of `finrod-py.env` |
-| `FINROD_MODEL` | No | `deepseek-v4.1-flash` | Chat model. Must be in the capability table in `finrod/config.py` (what each model can read: images, PDFs, window); an unknown model is refused at startup |
+| `FINROD_MODEL` | No | `deepseek-v4.1-flash` | Chat model. At startup Finrod reads the provider's model list at `FINROD_MODEL_BASE_URL` and takes what the model can read (images, PDFs, window) from there; a model the provider does not list, or does not describe, is refused at startup |
 | `FINROD_MODEL_BASE_URL` | No | `https://opencode.ai/inference/go/openai/v1` | Model endpoint |
 | `FINROD_REASONING_EFFORT` | No | `low` | One of `none`, `low`, `medium`, `high`, `xhigh`, `max` |
 | `FINROD_CONTEXT_TOKENS` | No | `150000` | Most tokens of conversation the chat model reads, at least 64,000 and at most the model's window. Older messages leave its context, and it finds them with `memory`; see [Architecture](ARCHITECTURE.md#context) |
@@ -457,9 +457,9 @@ history, but not Finrod's transcripts or Imladris memory.
 
 - **Finrod does not start:** run `journalctl --user -u finrod-py.service`. A
   configuration error names the setting to fix.
-- **Model not found at startup:** set `FINROD_MODEL` to a model in the
-  capability table in `finrod/config.py`; a newer model needs an entry there
-  (what it can read) first.
+- **Model not found at startup:** set `FINROD_MODEL` to a model the provider
+  lists at `FINROD_MODEL_BASE_URL/models` with its input types and context
+  window; Finrod refuses to start until it can read that list.
 - **Model answers fail with an authentication error:** the server is
   probably running an older build than the key in Proton Pass. Check which
   endpoint the journal shows, deploy the current tree (see
@@ -474,7 +474,7 @@ history, but not Finrod's transcripts or Imladris memory.
   Finrod does not log transcripts.
 - **File answered with "I couldn't read that file":** the current model
   reads images but not PDFs, or the file is damaged or unsupported. A PDF
-  needs a model with native PDF input in the capability table.
+  needs a model whose provider listing includes native PDF input.
 - **Finrod does not answer in Element:** check `finrod-py.service` and
   `tuwunel.service` are active, then `journalctl --user -u finrod-py.service`.
   Remember the bot only answers in a direct room with a known user.

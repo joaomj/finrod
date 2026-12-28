@@ -11,6 +11,7 @@ This file records user-facing changes.
 ### Changed
 
 - Finrod's manner is more fatherly and less dogmatic, in the spirit of Alfred in Nolan's Batman films: it raises a concern once, plainly as its own view rather than settled truth, and then respects the person's decision and helps with it.
+- What the model can read (images, PDFs, context window) now comes from the provider's own model list at startup instead of a built-in table in Finrod, so a new model works by configuration alone. Finrod's own spending limits (150,000-token context, 32,000 output tokens, file sizes) are unchanged.
 - Finrod chats on OpenCode Go with DeepSeek V4.1 Flash 1214 (`deepseek-v4.1-flash`) at low reasoning effort, instead of OpenRouter with Gemini Helium. Model, endpoint (`FINROD_MODEL_BASE_URL`), and effort (`FINROD_REASONING_EFFORT`) are settings, not code. The key comes from the `api-key` field of the Proton Pass item `finrod-llm-key` as `OPENCODE_GO_API_KEY`. The model reads images but no PDFs, so a PDF attachment is refused instead of answered.
 
 ## [0.20.1] - 2026-12-19

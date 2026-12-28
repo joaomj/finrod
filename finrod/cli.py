@@ -15,7 +15,7 @@ import signal  # noqa: E402
 import sys  # noqa: E402
 from pathlib import Path  # noqa: E402
 
-from finrod.config import Config, ConfigError, load_config  # noqa: E402
+from finrod.config import Config, ConfigError, load_config, resolve_model_capability  # noqa: E402
 
 
 def _configure_logging() -> None:
@@ -50,6 +50,9 @@ def build_cores(config: Config) -> dict:
 async def _serve(config: Config) -> int:
     from finrod.adapter import Adapter
 
+    # What the model can read (images, PDFs, window) is the provider's
+    # to say: resolve it before any core can admit a file.
+    await resolve_model_capability(config)
     cores = build_cores(config)
     for core in cores.values():
         await core.start()

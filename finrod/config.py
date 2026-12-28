@@ -28,17 +28,61 @@ class ModelCapability:
     context_window: int
 
 
-# Known models and what they can read, for the file-admission gate. A
-# model outside this table is refused at startup, so a file is never
-# sent to a model that cannot read it; which tabled model
-# runs, the endpoint, and the effort are configuration, not code.
-# On OpenCode Go, `deepseek-v4.1-flash` is DeepSeek V4.1 Flash 1214: it
-# reads images but no PDFs, so PDFs are refused at admission.
-MODEL_CAPABILITIES: dict[str, ModelCapability] = {
-    "deepseek-v4.1-flash": ModelCapability(images=True, pdf=False, context_window=1_000_000),
-    "deepseek-v4.1-flash-fast": ModelCapability(images=True, pdf=False, context_window=1_000_000),
-    "deepseek-v4-pro": ModelCapability(images=False, pdf=False, context_window=1_000_000),
-}
+# What the configured model can read comes from the provider's own
+# model list (its `modalities.input` and context limit), fetched at
+# startup by `resolve_model_capability` — never a built-in table, so a
+# new model works by configuration alone. Until that resolves (paths
+# that never call the model, such as `notice`), the restrictive
+# fallback below refuses every file kind Finrod gates on.
+RESTRICTIVE_CAPABILITY = ModelCapability(images=False, pdf=False, context_window=DEFAULT_CONTEXT_TOKENS)
+
+
+def capability_of(entry: dict, model: str) -> ModelCapability:
+    """One provider model-list entry -> what Finrod may send it.
+
+    Fails closed: an entry that does not say what it accepts, or how
+    much it holds, is a configuration error, not a guess.
+    """
+    modalities = entry.get("modalities") or {}
+    inputs = modalities.get("input") or entry.get("input_modalities") or []
+    inputs = [str(m).lower() for m in inputs if isinstance(m, str)]
+    limit = entry.get("limit") or {}
+    window = limit.get("context") or entry.get("context_length")
+    if not inputs or not isinstance(window, int) or window <= 0:
+        raise ConfigError(
+            f'The provider did not describe what "{model}" can read (its input types and context window). '
+            "Check FINROD_MODEL and FINROD_MODEL_BASE_URL.")
+    return ModelCapability(
+        images=any(m == "image" or m.startswith("image/") for m in inputs),
+        pdf="application/pdf" in inputs,
+        context_window=window)
+
+
+async def resolve_model_capability(config: "Config", *, transport=None) -> ModelCapability:
+    """Fetch the provider's model list and resolve `config.model` in it."""
+    import httpx
+
+    headers = {"Authorization": f"Bearer {config.opencode_go_api_key}"} if config.opencode_go_api_key else {}
+    try:
+        async with httpx.AsyncClient(timeout=10, transport=transport) as client:
+            response = await client.get(f"{config.base_url}/models", headers=headers)
+            response.raise_for_status()
+            entries = response.json().get("data") or []
+    except Exception as exc:
+        raise ConfigError(
+            f"Could not read the provider's model list at {config.base_url}/models, so Finrod "
+            "does not know what its model can read. Check the endpoint and the API key.") from exc
+    entry = next((e for e in entries if isinstance(e, dict) and e.get("id") == config.model), None)
+    if entry is None:
+        raise ConfigError(
+            f'The provider has no model named "{config.model}". Check FINROD_MODEL.')
+    capability = capability_of(entry, config.model)
+    if config.context_tokens is not None and config.context_tokens > capability.context_window:
+        raise ConfigError(
+            f"FINROD_CONTEXT_TOKENS {config.context_tokens} is more than the model's window "
+            f"({capability.context_window}). Set it to {capability.context_window} or less.")
+    config.model_capability = capability
+    return capability
 DEFAULT_MODEL = "deepseek-v4.1-flash"
 DEFAULT_BASE_URL = "https://opencode.ai/inference/go/openai/v1"
 DEFAULT_REASONING_EFFORT = "low"
@@ -53,6 +97,7 @@ class Config:
     model: str = DEFAULT_MODEL
     base_url: str = DEFAULT_BASE_URL
     reasoning_effort: str = DEFAULT_REASONING_EFFORT
+    model_capability: ModelCapability | None = None
     context_tokens: int | None = None
     data_dir: Path = field(default_factory=lambda: Path(".finrod"))
     # Matrix user ID -> profile name (its directory under data/profiles).
@@ -72,13 +117,15 @@ class Config:
 
     @property
     def capability(self) -> ModelCapability:
-        return MODEL_CAPABILITIES[self.model]
+        return self.model_capability or RESTRICTIVE_CAPABILITY
 
     @property
     def effective_context_tokens(self) -> int | None:
         if self.context_tokens is not None:
             return self.context_tokens
-        window = self.capability.context_window
+        if self.model_capability is None:
+            return DEFAULT_CONTEXT_TOKENS
+        window = self.model_capability.context_window
         return DEFAULT_CONTEXT_TOKENS if window > DEFAULT_CONTEXT_TOKENS else None
 
     def profile_dir(self, profile: str) -> Path:
@@ -109,10 +156,6 @@ def load_config(env: dict[str, str] | None = None, *, need_users: bool = False,
             f'FINROD_REASONING_EFFORT "{cfg.reasoning_effort}" is not a reasoning effort. '
             f"Use one of: {', '.join(REASONING_EFFORTS)}.")
     cfg.model = env.get("FINROD_MODEL") or DEFAULT_MODEL
-    if cfg.model not in MODEL_CAPABILITIES:
-        raise ConfigError(
-            f'FINROD_MODEL "{cfg.model}" is not a model Finrod knows how to read files with. '
-            "Add it to MODEL_CAPABILITIES in finrod/config.py with its image/PDF support.")
     if env.get("FINROD_CONTEXT_TOKENS") is not None:
         raw = env["FINROD_CONTEXT_TOKENS"]
         try:
@@ -122,10 +165,8 @@ def load_config(env: dict[str, str] | None = None, *, need_users: bool = False,
         if value < MIN_CONTEXT_TOKENS:
             raise ConfigError(
                 f"FINROD_CONTEXT_TOKENS must be a whole number of tokens, at least {MIN_CONTEXT_TOKENS}; got \"{raw}\".")
-        if cfg.effective_context_tokens is not None and value > cfg.capability.context_window:
-            raise ConfigError(
-                f"FINROD_CONTEXT_TOKENS {value} is more than the model's window "
-                f"({cfg.capability.context_window}). Set it to {cfg.capability.context_window} or less.")
+        # Above the model's window is refused when the provider's model
+        # list resolves the capability (see resolve_model_capability).
         cfg.context_tokens = value
 
     cfg.data_dir = Path(env.get("FINROD_DATA_DIR") or ".finrod").expanduser().resolve()

@@ -20,7 +20,7 @@ code.
 | Component | Responsibility | File |
 | --- | --- | --- |
 | Entry points | `finrod serve`, `finrod notice`, `finrod health`, `finrod migrate` | `finrod/cli.py` |
-| Configuration | Read and validate environment settings at startup; the model-capability table | `finrod/config.py` |
+| Configuration | Read and validate environment settings at startup; resolve what the model can read from the provider's model list | `finrod/config.py` |
 | Conversations | Exchanges behind a per-profile lock: recovery, history rebuild, quarantine, compaction, mirroring | `finrod/core.py` |
 | Transcript store | One SQLite database per profile: messages, dedupe by Matrix event ID, pending delivery and mirror flags, compaction boundary | `finrod/store.py` |
 | Matrix adapter | Sync loop, invite gating, history read-back, typing, routing messages to cores | `finrod/adapter.py` |
@@ -170,8 +170,10 @@ check this.
   DeepSeek V4.1 Flash 1214) through OpenCode Go at
   `FINROD_MODEL_BASE_URL`, with reasoning effort `FINROD_REASONING_EFFORT`
   (default `low`). All three are settings, not code. Startup refuses a
-  model outside the capability table in `finrod/config.py`, which records
-  what each known model can read (images, PDFs, context window). The
+  model the provider does not list. What a model can read (images, PDFs,
+  context window) comes from the provider's own model list, fetched at
+  startup (`resolve_model_capability` in `finrod/config.py`): a listing
+  that does not describe the model is refused, never guessed at. The
   current model reads images but no PDFs, so a PDF attachment is refused
   at admission. Each request asks for at most 32,000 output tokens and
   carries a session-routing header OpenCode Go requires.

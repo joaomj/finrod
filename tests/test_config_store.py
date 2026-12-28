@@ -17,15 +17,68 @@ def test_users_parsed_and_validated():
 
 def test_model_and_context_validated():
     assert load_config({}).model == "deepseek-v4.1-flash"
-    with pytest.raises(ConfigError, match="knows how to read"):
-        load_config({"FINROD_MODEL": "google/gemini-helium"})  # not a tabled model any more
-    with pytest.raises(ConfigError, match="knows how to read"):
-        load_config({"FINROD_MODEL": "someone/unknown"})
+    # Any model name loads; whether the provider has it, and what it can
+    # read, is settled when its model list resolves (below).
+    assert load_config({"FINROD_MODEL": "someone/unknown"}).model == "someone/unknown"
     with pytest.raises(ConfigError, match="FINROD_CONTEXT_TOKENS"):
         load_config({"FINROD_CONTEXT_TOKENS": "1000"})
     cfg = load_config({"FINROD_CONTEXT_TOKENS": "200000"})
     assert cfg.effective_context_tokens == 200_000
     assert load_config({}).effective_context_tokens == 150_000
+
+
+def _provider(entries, status=200):
+    import httpx
+
+    def handler(request):
+        assert request.url.path.endswith("/models")
+        return httpx.Response(status, json={"object": "list", "data": entries})
+
+    return httpx.MockTransport(handler)
+
+
+async def test_capability_comes_from_provider_model_list():
+    from finrod.config import resolve_model_capability
+
+    entries = [
+        {"id": "reader", "modalities": {"input": ["text", "image/png", "application/pdf"]},
+         "limit": {"context": 500_000}},
+        {"id": "writer", "modalities": {"input": ["text"]}, "limit": {"context": 128_000}},
+    ]
+    cfg = load_config({"OPENCODE_GO_API_KEY": "test", "FINROD_MODEL": "reader",
+                       "FINROD_MODEL_BASE_URL": "https://provider.invalid/v1"})
+    cap = await resolve_model_capability(cfg, transport=_provider(entries))
+    assert cap.images and cap.pdf and cap.context_window == 500_000
+    assert cfg.capability is cap
+    assert cfg.effective_context_tokens == 150_000  # Finrod's own spending cap, not the window
+
+    cfg = load_config({"OPENCODE_GO_API_KEY": "test", "FINROD_MODEL": "writer",
+                       "FINROD_MODEL_BASE_URL": "https://provider.invalid/v1"})
+    cap = await resolve_model_capability(cfg, transport=_provider(entries))
+    assert not cap.images and not cap.pdf and cap.context_window == 128_000
+    assert cfg.effective_context_tokens is None  # window under Finrod's cap: no compaction bound
+
+
+async def test_capability_resolution_fails_closed():
+    from finrod.config import resolve_model_capability
+
+    def cfg(**env):
+        env.setdefault("OPENCODE_GO_API_KEY", "test")
+        env.setdefault("FINROD_MODEL_BASE_URL", "https://provider.invalid/v1")
+        return load_config(env)
+
+    with pytest.raises(ConfigError, match="no model named"):
+        await resolve_model_capability(cfg(FINROD_MODEL="ghost"), transport=_provider([]))
+    with pytest.raises(ConfigError, match="did not describe"):
+        await resolve_model_capability(
+            cfg(FINROD_MODEL="bare"), transport=_provider([{"id": "bare"}]))
+    with pytest.raises(ConfigError, match="FINROD_CONTEXT_TOKENS"):
+        await resolve_model_capability(
+            cfg(FINROD_MODEL="reader", FINROD_CONTEXT_TOKENS="600000"),
+            transport=_provider([{"id": "reader", "modalities": {"input": ["text"]},
+                                  "limit": {"context": 500_000}}]))
+    with pytest.raises(ConfigError, match="Could not read"):
+        await resolve_model_capability(cfg(), transport=_provider([], status=503))
 
 
 def test_imladris_pair_validated():

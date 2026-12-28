@@ -20,7 +20,7 @@ os.environ.setdefault("PYDANTIC_AI_NO_BANNER", "1")
 
 from finrod.adapter import Adapter  # noqa: E402
 from finrod.cli import build_cores  # noqa: E402
-from finrod.config import Config  # noqa: E402
+from finrod.config import Config, resolve_model_capability  # noqa: E402
 from finrod.matrix_client import MatrixClient, deterministic_txn  # noqa: E402
 from tests.fakes import png  # noqa: E402
 
@@ -65,6 +65,7 @@ async def main() -> None:
         matrix_user=bot,
         matrix_password_file=pathlib.Path(os.environ["FINROD_SMOKE_BOT_PASSWORD_FILE"]),
     )
+    await resolve_model_capability(config)
     cores = build_cores(config)
     core = cores["default"]
     await core.start()

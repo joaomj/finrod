@@ -7,7 +7,7 @@ from pathlib import Path  # noqa: E402
 
 import pytest  # noqa: E402
 
-from finrod.config import Config  # noqa: E402
+from finrod.config import Config, ModelCapability  # noqa: E402
 from finrod.core import Core  # noqa: E402
 from finrod.prompts import canary_of  # noqa: E402
 from tests.fake_model import FakeModel  # noqa: E402
@@ -16,6 +16,8 @@ from tests.fakes import FakeExa, FakeImladris, FakeVoice  # noqa: E402
 
 def make_config(tmp_path: Path, **kw) -> Config:
     kw.setdefault("model", "deepseek-v4.1-flash")
+    # The provider state the fake model runs with: images, no PDFs.
+    kw.setdefault("model_capability", ModelCapability(images=True, pdf=False, context_window=1_000_000))
     return Config(data_dir=tmp_path, **kw)
 
 
