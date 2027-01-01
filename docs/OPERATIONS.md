@@ -56,7 +56,7 @@ settings file.
 | `FINROD_STT_LANGUAGE` | No | `pt` | Language to transcribe voice notes in |
 | `FINROD_TRANSCRIBE_TIMEOUT_MS` | No | `300000` | Transcription timeout per voice note |
 | `FINROD_PUSH_LISTEN` | No | off | Loopback `host:port` Finrod listens on for its own `event_id_only` pusher sink. Element registers its own pushers; this is only a local sink |
-| `FINROD_BACKUP_BUCKET` | For backups | None | Cloud Storage bucket, as `gs://name`, that `finrod-backup.timer` copies the encrypted data to; see [Backup and restore](#backup-and-restore) |
+| `FINROD_BACKUP_BUCKET` | For backups | None | R2 prefix, as `r2:<bucket>/finrod`, that `finrod-backup.timer` copies the encrypted data to; see [Backup and restore](#backup-and-restore) |
 
 ### Canary
 
@@ -297,8 +297,8 @@ ChatGPT import, and Tuwunel's database. Imladris, Finrod's memory, has its
 own backup. Code, the voice binary and model, and the settings files are not
 in it; the repository tree, `finrod-py.env`, and Proton Pass bring them back.
 
-`finrod-backup.timer` copies the folder to Cloud Storage at 04:30 each day
-(`deploy/data-backup`):
+`finrod-backup.timer` copies the folder to R2 at 04:30 each day
+(`deploy/data-backup`, via rclone):
 
 1. Stop Finrod and Tuwunel for a few seconds, so their databases are
    consistent, pack `data.crypt`, and start them again.
@@ -306,8 +306,8 @@ in it; the repository tree, `finrod-py.env`, and Proton Pass bring them back.
 3. Download it again, compare it with the upload, mount it read-only with the
    passphrase of the running mount, and check every SQLite database in it.
 
-Only encrypted files leave the server; the passphrase is in Proton Pass. The
-bucket deletes each archive after 90 days.
+Only encrypted files leave the server; the passphrase is in Proton Pass. Each
+run deletes archives older than 90 days from the destination.
 
 When a run fails, `finrod-backup-failed.service` (`deploy/backup-failed`)
 records a notice in Finrod's transcript, which Finrod delivers to Element
@@ -316,25 +316,18 @@ Finrod to take the notice, since Finrod may be the reason the backup failed.
 
 ### Set up
 
-1. Log in to gcloud as the user that runs Finrod: `gcloud auth login`.
-2. Create a bucket that blocks public access and deletes archives after 90
-   days:
-
-   ```sh
-   gcloud storage buckets create gs://<bucket> --project=<project> --location=southamerica-east1 \
-     --uniform-bucket-level-access --public-access-prevention
-   echo '{"rule":[{"action":{"type":"Delete"},"condition":{"age":90}}]}' > /tmp/lifecycle.json
-   gcloud storage buckets update gs://<bucket> --lifecycle-file=/tmp/lifecycle.json
-   ```
-
-3. Add `FINROD_BACKUP_BUCKET=gs://<bucket>` to `finrod-py.env`.
-4. Copy `deploy/systemd/finrod-backup*` to `~/.config/systemd/user/`, then
+1. Give the user that runs Finrod an rclone remote named `r2` for the backup
+   bucket (S3 provider Cloudflare, with a bucket-scoped access key,
+   configured with `rclone config`).
+2. Add `FINROD_BACKUP_BUCKET=r2:<bucket>/finrod` (or the chosen prefix)
+   to `finrod-py.env`.
+3. Copy `deploy/systemd/finrod-backup*` to `~/.config/systemd/user/`, then
    run `systemctl --user daemon-reload` and
    `systemctl --user enable --now finrod-backup.timer`.
-5. Run `systemctl --user start finrod-backup.service`.
+4. Run `systemctl --user start finrod-backup.service`.
 
 Success: `journalctl --user -u finrod-backup.service` ends with
-`Restore check passed` and `Backed up gs://...`.
+`Restore check passed` and `Backed up r2:...`.
 
 ### Restore
 
@@ -343,8 +336,8 @@ Restoring replaces every conversation on the server.
 1. List the archives and copy the one to restore:
 
    ```sh
-   gcloud storage ls "$FINROD_BACKUP_BUCKET/daily/"
-   gcloud storage cp "$FINROD_BACKUP_BUCKET/daily/finrod-data-<time>.tar.gz" ~/
+   rclone lsf "$FINROD_BACKUP_BUCKET/daily/"
+   rclone copyto "$FINROD_BACKUP_BUCKET/daily/finrod-data-<time>.tar.gz" ~/
    ```
 
 2. Stop Finrod, Tuwunel, and the mount, put the archive's `data.crypt` in

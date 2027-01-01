@@ -1,5 +1,5 @@
 [Unit]
-Description=Back up Finrod's encrypted data to Cloud Storage
+Description=Back up Finrod's encrypted data to R2
 After=finrod-data.service network-online.target
 Requires=finrod-data.service
 OnFailure=finrod-backup-failed.service

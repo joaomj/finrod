@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
-# finrod-backup.service runs this once a day. It copies the encrypted data folder to Cloud Storage while Finrod is
+# finrod-backup.service runs this once a day. It copies the encrypted data folder to R2 while Finrod is
 # stopped for a few seconds, so the SQLite files are consistent, then downloads the copy, mounts it read-only with the
 # passphrase of the running mount, and checks every database in it. Only encrypted files leave the server.
 set -euo pipefail
 
 ROOT=$HOME/.local/share/finrod
-BUCKET=${FINROD_BACKUP_BUCKET:?Set FINROD_BACKUP_BUCKET in finrod-py.env to the gs:// bucket for backups.}
+BUCKET=${FINROD_BACKUP_BUCKET:?Set FINROD_BACKUP_BUCKET in finrod-py.env to the r2: prefix for backups.}
+RCLONE_BIN=$(command -v rclone || echo "$HOME/.local/bin/rclone")
 PASSPHRASE=/run/user/$(id -u)/finrod/passphrase
 
 mountpoint -q "$ROOT/data" && [[ -s $PASSPHRASE ]] ||
@@ -33,8 +34,10 @@ restart() {
 tar -C "$ROOT" -czf "$work/$name" data.crypt || { restart; exit 1; }
 restart
 
-gcloud storage cp --no-clobber "$work/$name" "$BUCKET/daily/$name" --quiet
-gcloud storage cp "$BUCKET/daily/$name" "$work/check.tar.gz" --quiet
+"$RCLONE_BIN" copyto --s3-no-check-bucket "$work/$name" "$BUCKET/daily/$name" --quiet
+"$RCLONE_BIN" copyto --s3-no-check-bucket "$BUCKET/daily/$name" "$work/check.tar.gz" --quiet
+# The bucket keeps 90 days of archives (the old bucket lifecycle rule).
+"$RCLONE_BIN" delete --s3-no-check-bucket "$BUCKET/daily/" --min-age 90d --quiet
 cmp -s "$work/$name" "$work/check.tar.gz" || { echo "The downloaded copy of $name differs from the upload." >&2; exit 1; }
 
 mkdir "$work/restore" "$work/plain"
